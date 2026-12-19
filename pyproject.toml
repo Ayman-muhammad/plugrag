@@ -1,0 +1,54 @@
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "plugrag"
+version = "0.1.0"
+description = "A modular local-first RAG platform"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-cov",
+    "ruff",
+    "mypy",
+]
+
+embeddings = [
+    "sentence-transformers>=3.0",
+    "numpy>=1.26",
+]
+
+documents = [
+    "beautifulsoup4>=4.12",
+    "striprtf>=0.0.26",
+    "pypdf>=5.0",
+    "python-docx>=1.1.2",
+    "python-pptx>=1.0.2",
+    "openpyxl>=3.1.5",
+    "PyYAML>=6.0.2",
+]
+
+qdrant = [
+    "qdrant-client>=1.12,<2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"

@@ -1,0 +1,538 @@
+"""
+Qdrant vector storage adapter.
+
+This adapter implements the domain VectorStore contract using Qdrant.
+
+It supports:
+    - Persistent local storage without a separate Qdrant server.
+    - Injected Qdrant clients for testing and server deployments.
+    - Deterministic mapping from PlugRAG chunk IDs to Qdrant UUIDs.
+    - Preservation of chunk content and provenance in point payloads.
+    - Cosine-similarity search.
+    - Exact-match payload filtering.
+    - Batch upserts after complete input validation.
+
+Architectural boundaries:
+    - The domain layer does not import Qdrant.
+    - The application layer continues to use the VectorStore interface.
+    - Qdrant-specific IDs, filters, and payload formats remain inside
+      this adapter.
+
+Batch-write note:
+    Input validation is completed before submitting a batch. Qdrant receives
+    the batch as one upsert operation, but this adapter does not claim a
+    distributed transaction guarantee for remote Qdrant deployments.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Self
+from uuid import UUID, uuid5
+
+from qdrant_client import QdrantClient
+from qdrant_client.http import models
+
+from plugrag.domain.interfaces.vector_store import VectorStore
+from plugrag.domain.models.chunk import Chunk
+from plugrag.domain.models.embedded_chunk import EmbeddedChunk
+from plugrag.domain.models.vector_search_filter import VectorSearchFilter
+from plugrag.domain.models.vector_search_result import VectorSearchResult
+
+# Fixed namespace makes UUID generation stable across application restarts.
+# Do not change this value after storing production data.
+_CHUNK_UUID_NAMESPACE = UUID("f4c2e0e8-7d61-4c4d-9f0d-8c4a0d7b21e3")
+
+
+class QdrantVectorStore(VectorStore):
+    """
+    Qdrant-backed implementation of the PlugRAG VectorStore interface.
+
+    Args:
+        vector_size:
+            Expected embedding dimension. Must match the configured embedder.
+        model_name:
+            Exact embedding model identifier used by this collection.
+        path:
+            Persistent local database directory. Used only when no client
+            is injected.
+        collection_name:
+            Qdrant collection used to store embedded chunks.
+        client:
+            Optional existing Qdrant client. When supplied, this adapter
+            does not own or close the client.
+    """
+
+    def __init__(
+        self,
+        *,
+        vector_size: int,
+        model_name: str,
+        path: str | Path = "data/qdrant",
+        collection_name: str = "plugrag_chunks",
+        client: QdrantClient | None = None,
+    ) -> None:
+        if isinstance(vector_size, bool) or not isinstance(vector_size, int):
+            raise TypeError("Vector size must be an integer.")
+
+        if vector_size <= 0:
+            raise ValueError("Vector size must be greater than zero.")
+
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise ValueError("Embedding model name cannot be empty.")
+
+        if not isinstance(collection_name, str) or not collection_name.strip():
+            raise ValueError("Collection name cannot be empty.")
+
+        self._vector_size = vector_size
+        self._model_name = model_name.strip()
+        self._collection_name = collection_name.strip()
+        self._owns_client = client is None
+
+        if client is None:
+            storage_path = Path(path)
+            storage_path.mkdir(parents=True, exist_ok=True)
+            self._client = QdrantClient(path=str(storage_path))
+        else:
+            self._client = client
+
+        self._ensure_collection()
+
+    def _ensure_collection(self) -> None:
+        """Create the collection or validate an existing collection."""
+
+        if not self._client.collection_exists(self._collection_name):
+            self._client.create_collection(
+                collection_name=self._collection_name,
+                vectors_config=models.VectorParams(
+                    size=self._vector_size,
+                    distance=models.Distance.COSINE,
+                ),
+            )
+            return
+
+        collection = self._client.get_collection(self._collection_name)
+        vector_config = collection.config.params.vectors
+
+        # This adapter deliberately supports one unnamed dense vector per point.
+        if not isinstance(vector_config, models.VectorParams):
+            raise TypeError(
+                "The existing collection must use a single unnamed dense vector."
+            )
+
+        if vector_config.size != self._vector_size:
+            raise ValueError(
+                "Collection vector dimension mismatch: "
+                f"expected {self._vector_size}, found {vector_config.size}."
+            )
+
+        if vector_config.distance != models.Distance.COSINE:
+            raise ValueError(
+                "The existing collection must use cosine distance."
+            )
+
+        # Validate the model identity when the collection already contains data.
+        records, _ = self._client.scroll(
+            collection_name=self._collection_name,
+            limit=1,
+            with_payload=True,
+            with_vectors=False,
+        )
+
+        if records:
+            payload = records[0].payload or {}
+            stored_model = payload.get("model_name")
+
+            if stored_model != self._model_name:
+                raise ValueError(
+                    "Embedding model mismatch: "
+                    f"collection uses {stored_model!r}, "
+                    f"but adapter was configured for {self._model_name!r}."
+                )
+
+    @staticmethod
+    def _point_id(chunk_id: str) -> str:
+        """Convert an application chunk ID into a stable Qdrant UUID."""
+
+        return str(uuid5(_CHUNK_UUID_NAMESPACE, chunk_id))
+
+    @staticmethod
+    def _build_query_filter(
+        filters: VectorSearchFilter | None,
+    ) -> models.Filter | None:
+        """
+        Translate a domain filter into a native Qdrant payload filter.
+
+        Every condition is placed in Qdrant's `must` collection.
+        Qdrant therefore requires all conditions to match.
+
+        Domain metadata keys are top-level keys. They are translated
+        into Qdrant's nested payload path using the `metadata.` prefix.
+        """
+
+        if filters is None or filters.is_empty:
+            return None
+
+        conditions: list[models.FieldCondition] = []
+
+        if filters.source is not None:
+            conditions.append(
+                models.FieldCondition(
+                    key="source",
+                    match=models.MatchValue(value=filters.source),
+                )
+            )
+
+        if filters.document_id is not None:
+            conditions.append(
+                models.FieldCondition(
+                    key="document_id",
+                    match=models.MatchValue(value=filters.document_id),
+                )
+            )
+
+        for key, value in filters.metadata.items():
+            conditions.append(
+                models.FieldCondition(
+                    key=f"metadata.{key}",
+                    match=models.MatchValue(value=value),
+                )
+            )
+
+        return models.Filter(must=conditions)
+
+    def _validate_embedded_chunk(
+        self,
+        embedded_chunk: EmbeddedChunk,
+    ) -> None:
+        """Validate compatibility with this collection."""
+
+        if not isinstance(embedded_chunk, EmbeddedChunk):
+            raise TypeError("Expected an EmbeddedChunk instance.")
+
+        if embedded_chunk.dimensions != self._vector_size:
+            raise ValueError(
+                f"Chunk {embedded_chunk.chunk_id!r} has "
+                f"{embedded_chunk.dimensions} dimensions; "
+                f"expected {self._vector_size}."
+            )
+
+        if embedded_chunk.model_name != self._model_name:
+            raise ValueError(
+                f"Chunk {embedded_chunk.chunk_id!r} was embedded with "
+                f"{embedded_chunk.model_name!r}; "
+                f"expected {self._model_name!r}."
+            )
+
+        if not any(value != 0.0 for value in embedded_chunk.vector):
+            raise ValueError(
+                f"Chunk {embedded_chunk.chunk_id!r} has a zero vector."
+            )
+
+        # Qdrant payloads must contain JSON-compatible values.
+        try:
+            json.dumps(embedded_chunk.chunk.metadata, allow_nan=False)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"Chunk {embedded_chunk.chunk_id!r} metadata "
+                "must contain JSON-compatible values."
+            ) from error
+
+    def _to_point(self, embedded_chunk: EmbeddedChunk) -> models.PointStruct:
+        """Serialize an embedded chunk into a Qdrant point."""
+
+        chunk = embedded_chunk.chunk
+
+        payload = {
+            "chunk_id": chunk.chunk_id,
+            "document_id": chunk.document_id,
+            "source": chunk.source,
+            "content": chunk.content,
+            "chunk_index": chunk.chunk_index,
+            "start_char": chunk.start_char,
+            "end_char": chunk.end_char,
+            "metadata": json.loads(
+                json.dumps(chunk.metadata, allow_nan=False)
+            ),
+            "model_name": embedded_chunk.model_name,
+        }
+
+        return models.PointStruct(
+            id=self._point_id(chunk.chunk_id),
+            vector=list(embedded_chunk.vector),
+            payload=payload,
+        )
+
+    @staticmethod
+    def _from_record(
+        record: models.Record | models.ScoredPoint,
+    ) -> EmbeddedChunk:
+        """Reconstruct an EmbeddedChunk from a Qdrant record."""
+
+        payload = record.payload
+
+        if not isinstance(payload, dict):
+            raise TypeError("Qdrant record payload must be a dictionary.")
+
+        required_fields = {
+            "chunk_id",
+            "document_id",
+            "source",
+            "content",
+            "chunk_index",
+            "start_char",
+            "end_char",
+            "metadata",
+            "model_name",
+        }
+
+        missing_fields = required_fields.difference(payload)
+
+        if missing_fields:
+            raise ValueError(
+                "Qdrant record is missing payload fields: "
+                f"{sorted(missing_fields)}."
+            )
+
+        if not isinstance(payload["metadata"], dict):
+            raise TypeError("Stored chunk metadata must be a dictionary.")
+
+        vector = record.vector
+
+        if not isinstance(vector, list):
+            raise TypeError("Qdrant record must contain a dense vector.")
+
+        chunk = Chunk(
+            chunk_id=payload["chunk_id"],
+            document_id=payload["document_id"],
+            source=payload["source"],
+            content=payload["content"],
+            chunk_index=payload["chunk_index"],
+            start_char=payload["start_char"],
+            end_char=payload["end_char"],
+            metadata=payload["metadata"],
+        )
+
+        return EmbeddedChunk(
+            chunk=chunk,
+            vector=tuple(vector),
+            model_name=payload["model_name"],
+        )
+
+    def upsert(self, embedded_chunk: EmbeddedChunk) -> None:
+        """Insert or replace one embedded chunk."""
+
+        self.upsert_many([embedded_chunk])
+
+    def upsert_many(
+        self,
+        embedded_chunks: Sequence[EmbeddedChunk],
+    ) -> None:
+        """
+        Insert or replace multiple embedded chunks.
+
+        All inputs are validated before the Qdrant write is submitted.
+        Duplicate chunk IDs in one batch are rejected to avoid ambiguous
+        overwrite ordering.
+        """
+
+        if not isinstance(embedded_chunks, (list, tuple)):
+            raise TypeError("Embedded chunks must be supplied as a list or tuple.")
+
+        if not embedded_chunks:
+            return
+
+        seen_ids: set[str] = set()
+
+        for embedded_chunk in embedded_chunks:
+            self._validate_embedded_chunk(embedded_chunk)
+
+            if embedded_chunk.chunk_id in seen_ids:
+                raise ValueError(
+                    f"Duplicate chunk ID in batch: {embedded_chunk.chunk_id!r}."
+                )
+
+            seen_ids.add(embedded_chunk.chunk_id)
+
+        points = [
+            self._to_point(embedded_chunk)
+            for embedded_chunk in embedded_chunks
+        ]
+
+        self._client.upsert(
+            collection_name=self._collection_name,
+            points=points,
+            wait=True,
+        )
+
+    def get(self, chunk_id: str) -> EmbeddedChunk | None:
+        """Retrieve an embedded chunk by its original application ID."""
+
+        if not isinstance(chunk_id, str) or not chunk_id.strip():
+            raise ValueError("Chunk ID cannot be empty.")
+
+        records = self._client.retrieve(
+            collection_name=self._collection_name,
+            ids=[self._point_id(chunk_id)],
+            with_payload=True,
+            with_vectors=True,
+        )
+
+        if not records:
+            return None
+
+        return self._from_record(records[0])
+
+    def delete(self, chunk_id: str) -> bool:
+        """Delete a chunk and report whether it existed."""
+
+        if not isinstance(chunk_id, str) or not chunk_id.strip():
+            raise ValueError("Chunk ID cannot be empty.")
+
+        point_id = self._point_id(chunk_id)
+
+        records = self._client.retrieve(
+            collection_name=self._collection_name,
+            ids=[point_id],
+            with_payload=False,
+            with_vectors=False,
+        )
+
+        if not records:
+            return False
+
+        self._client.delete(
+            collection_name=self._collection_name,
+            points_selector=models.PointIdsList(points=[point_id]),
+            wait=True,
+        )
+
+        return True
+
+    def search(
+        self,
+        query_vector: Sequence[float],
+        limit: int = 5,
+        filters: VectorSearchFilter | None = None,
+    ) -> tuple[VectorSearchResult, ...]:
+        """Return the nearest chunks satisfying optional payload filters."""
+
+        if not isinstance(query_vector, (list, tuple)):
+            raise TypeError("Query vector must be a list or tuple.")
+
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise TypeError("Search limit must be an integer.")
+
+        if limit <= 0:
+            raise ValueError("Search limit must be greater than zero.")
+
+        if filters is not None and not isinstance(filters, VectorSearchFilter):
+            raise TypeError("Filters must be a VectorSearchFilter instance or None.")
+
+        if len(query_vector) != self._vector_size:
+            raise ValueError(
+                f"Query vector has {len(query_vector)} dimensions; "
+                f"expected {self._vector_size}."
+            )
+
+        normalized_vector: list[float] = []
+
+        for index, value in enumerate(query_vector):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError(
+                    f"Query vector value at index {index} must be numeric."
+                )
+
+            numeric_value = float(value)
+
+            if not math.isfinite(numeric_value):
+                raise ValueError(
+                    f"Query vector value at index {index} must be finite."
+                )
+
+            normalized_vector.append(numeric_value)
+
+        if not any(value != 0.0 for value in normalized_vector):
+            raise ValueError("Query vector cannot be a zero vector.")
+
+        query_filter = self._build_query_filter(filters)
+
+        response = self._client.query_points(
+            collection_name=self._collection_name,
+            query=normalized_vector,
+            query_filter=query_filter,
+            limit=limit,
+            with_payload=True,
+            with_vectors=True,
+        )
+
+        results = []
+
+        for point in response.points:
+            embedded_chunk = self._from_record(point)
+            results.append(
+                VectorSearchResult(
+                    embedded_chunk=embedded_chunk,
+                    score=float(point.score),
+                )
+            )
+
+        return tuple(results)
+
+    @property
+    def count(self) -> int:
+        """Return the exact number of stored chunks."""
+
+        result = self._client.count(
+            collection_name=self._collection_name,
+            exact=True,
+        )
+        return result.count
+
+    def clear(self) -> None:
+        """Delete all points while keeping the collection configuration."""
+
+        point_ids = []
+        offset = None
+
+        while True:
+            records, next_offset = self._client.scroll(
+                collection_name=self._collection_name,
+                limit=256,
+                offset=offset,
+                with_payload=False,
+                with_vectors=False,
+            )
+
+            point_ids.extend(record.id for record in records)
+
+            if next_offset is None:
+                break
+
+            offset = next_offset
+
+        if point_ids:
+            self._client.delete(
+                collection_name=self._collection_name,
+                points_selector=models.PointIdsList(points=point_ids),
+                wait=True,
+            )
+
+    def close(self) -> None:
+        """
+        Close the underlying client only when this adapter created it.
+
+        Injected clients remain the responsibility of their creator.
+        """
+
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
