@@ -1,3 +1,4 @@
+
 """
 Qdrant vector storage adapter.
 
@@ -25,21 +26,26 @@ Batch-write note:
     distributed transaction guarantee for remote Qdrant deployments.
 
 Threshold-search note:
-    Qdrant's native score_threshold does not provide the inclusive
-    boundary semantics required by PlugRAG's VectorStore contract.
+    Qdrant's native score_threshold is strict: a point must have a score
+    greater than the supplied threshold.
 
-    Therefore, when min_score is supplied, this adapter retrieves all
-    matching points in similarity order and applies the inclusive
-    threshold locally before returning the requested top-k.
+    PlugRAG's domain contract requires an inclusive comparison:
+        score >= min_score
 
-    This prioritizes adapter correctness. A future optimization may
-    replace this strategy if it can preserve exactly the same semantics.
+    For cosine scores, Qdrant uses float32 precision. This adapter therefore
+    computes the immediately preceding float32 value and supplies it as the
+    native threshold. The exact inclusive comparison is still applied locally
+    as a defensive check.
+
+    This allows Qdrant to apply top-k efficiently without retrieving the
+    entire collection when a minimum score is supplied.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import struct
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Self
@@ -235,6 +241,69 @@ class QdrantVectorStore(VectorStore):
             raise ValueError("Minimum score must be finite.")
 
         return normalized_score
+
+    @staticmethod
+    def _inclusive_score_threshold(min_score: float) -> float:
+        """
+        Convert an inclusive domain threshold into a strict Qdrant threshold.
+
+        Qdrant's native score_threshold excludes scores equal to the supplied
+        threshold. PlugRAG, however, must retain scores equal to min_score.
+
+        Qdrant cosine scores use float32 precision. We therefore find the
+        greatest float32 value strictly below min_score.
+
+        Qdrant's strict comparison:
+            score > preceding_float32
+
+        is then equivalent, for float32 scores, to:
+            score >= min_score
+
+        A final local comparison is still performed in search().
+
+        This helper is intended for thresholds in the interval (-1.0, 1.0].
+        Values outside that interval are handled separately by search().
+        """
+
+        if not -1.0 < min_score <= 1.0:
+            raise ValueError(
+                "Inclusive threshold conversion requires a score in (-1.0, 1.0]."
+            )
+
+        # Round the requested Python float to the nearest IEEE-754 float32.
+        rounded = struct.unpack(
+            "!f",
+            struct.pack("!f", min_score),
+        )[0]
+
+        # If rounding moved below the requested threshold, this rounded value
+        # is already the greatest float32 value strictly below min_score.
+        if rounded < min_score:
+            return rounded
+
+        # Otherwise, the rounded float32 value is equal to or above the
+        # requested threshold. We need its immediately preceding float32 value.
+        bits = struct.unpack(
+            "!I",
+            struct.pack("!f", rounded),
+        )[0]
+
+        if rounded > 0.0:
+            # Positive float32 bit patterns increase with numeric value.
+            bits -= 1
+        elif rounded < 0.0:
+            # Negative float32 bit patterns decrease with numeric value.
+            # Increasing the bit pattern moves to the preceding number.
+            bits += 1
+        else:
+            # The predecessor of either signed zero is the smallest
+            # negative float32 subnormal value.
+            bits = 0x80000001
+
+        return struct.unpack(
+            "!f",
+            struct.pack("!I", bits),
+        )[0]
 
     def _validate_embedded_chunk(
         self,
@@ -456,15 +525,11 @@ class QdrantVectorStore(VectorStore):
 
         Payload filters are evaluated by Qdrant.
 
-        When no minimum score is specified, Qdrant returns the requested
-        top-k directly.
+        Qdrant applies the requested top-k directly. When min_score is
+        supplied, a relaxed native threshold preserves PlugRAG's inclusive
+        score boundary while still allowing Qdrant to perform top-k selection.
 
-        When a minimum score is specified, all matching points are retrieved
-        in similarity order. This adapter then applies the inclusive
-        comparison locally before applying the requested top-k limit.
-
-        This avoids differences between Qdrant's native score-threshold
-        boundary behavior and PlugRAG's inclusive domain contract.
+        The exact inclusive comparison is applied locally as a defensive check.
         """
 
         if not isinstance(query_vector, (list, tuple)):
@@ -507,27 +572,33 @@ class QdrantVectorStore(VectorStore):
         if not any(value != 0.0 for value in normalized_vector):
             raise ValueError("Query vector cannot be a zero vector.")
 
+        # Cosine similarity is bounded by [-1.0, 1.0].
+        # No result can satisfy a threshold greater than 1.0.
+        if normalized_min_score is not None and normalized_min_score > 1.0:
+            return ()
+
         query_filter = self._build_query_filter(filters)
 
-        # Without a threshold, Qdrant can safely apply top-k itself.
+        # Qdrant applies the native threshold before top-k selection.
+        # For thresholds in (-1, 1], convert the inclusive PlugRAG boundary
+        # into an equivalent strict float32 boundary.
         #
-        # With a threshold, retrieving only `limit` points before local
-        # filtering could return fewer than `limit` qualifying results.
-        # The collection count is therefore used as a safe upper bound.
-        if normalized_min_score is None:
-            candidate_limit = limit
+        # At or below -1.0, every valid cosine score qualifies. No native
+        # threshold is necessary, so Qdrant can simply return the requested
+        # top-k.
+        if normalized_min_score is None or normalized_min_score <= -1.0:
+            score_threshold = None
         else:
-            candidate_limit = self.count
-
-            if candidate_limit == 0:
-                return ()
+            score_threshold = self._inclusive_score_threshold(
+                normalized_min_score
+            )
 
         response = self._client.query_points(
             collection_name=self._collection_name,
             query=normalized_vector,
             query_filter=query_filter,
-            limit=candidate_limit,
-            score_threshold=None,
+            limit=limit,
+            score_threshold=score_threshold,
             with_payload=True,
             with_vectors=True,
         )
@@ -537,7 +608,7 @@ class QdrantVectorStore(VectorStore):
         for point in response.points:
             score = float(point.score)
 
-            # Apply PlugRAG's inclusive threshold semantics locally.
+            # Preserve the exact inclusive domain contract locally.
             if (
                 normalized_min_score is not None
                 and score < normalized_min_score
@@ -554,8 +625,7 @@ class QdrantVectorStore(VectorStore):
             )
 
             # Qdrant returns points in descending similarity order.
-            # Once enough qualifying results are collected, the top-k
-            # result set is complete.
+            # The native threshold has already been applied before top-k.
             if len(results) == limit:
                 break
 
