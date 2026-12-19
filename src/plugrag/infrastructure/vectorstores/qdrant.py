@@ -10,6 +10,7 @@ It supports:
     - Preservation of chunk content and provenance in point payloads.
     - Cosine-similarity search.
     - Exact-match payload filtering.
+    - Inclusive minimum similarity score filtering.
     - Batch upserts after complete input validation.
 
 Architectural boundaries:
@@ -22,6 +23,17 @@ Batch-write note:
     Input validation is completed before submitting a batch. Qdrant receives
     the batch as one upsert operation, but this adapter does not claim a
     distributed transaction guarantee for remote Qdrant deployments.
+
+Threshold-search note:
+    Qdrant's native score_threshold does not provide the inclusive
+    boundary semantics required by PlugRAG's VectorStore contract.
+
+    Therefore, when min_score is supplied, this adapter retrieves all
+    matching points in similarity order and applies the inclusive
+    threshold locally before returning the requested top-k.
+
+    This prioritizes adapter correctness. A future optimization may
+    replace this strategy if it can preserve exactly the same semantics.
 """
 
 from __future__ import annotations
@@ -203,6 +215,26 @@ class QdrantVectorStore(VectorStore):
             )
 
         return models.Filter(must=conditions)
+
+    @staticmethod
+    def _validate_min_score(min_score: float | None) -> float | None:
+        """Validate and normalize an optional minimum similarity score."""
+
+        if min_score is None:
+            return None
+
+        if isinstance(min_score, bool) or not isinstance(
+            min_score,
+            (int, float),
+        ):
+            raise TypeError("Minimum score must be a numeric value or None.")
+
+        normalized_score = float(min_score)
+
+        if not math.isfinite(normalized_score):
+            raise ValueError("Minimum score must be finite.")
+
+        return normalized_score
 
     def _validate_embedded_chunk(
         self,
@@ -417,8 +449,23 @@ class QdrantVectorStore(VectorStore):
         query_vector: Sequence[float],
         limit: int = 5,
         filters: VectorSearchFilter | None = None,
+        min_score: float | None = None,
     ) -> tuple[VectorSearchResult, ...]:
-        """Return the nearest chunks satisfying optional payload filters."""
+        """
+        Return nearest chunks satisfying optional retrieval constraints.
+
+        Payload filters are evaluated by Qdrant.
+
+        When no minimum score is specified, Qdrant returns the requested
+        top-k directly.
+
+        When a minimum score is specified, all matching points are retrieved
+        in similarity order. This adapter then applies the inclusive
+        comparison locally before applying the requested top-k limit.
+
+        This avoids differences between Qdrant's native score-threshold
+        boundary behavior and PlugRAG's inclusive domain contract.
+        """
 
         if not isinstance(query_vector, (list, tuple)):
             raise TypeError("Query vector must be a list or tuple.")
@@ -431,6 +478,8 @@ class QdrantVectorStore(VectorStore):
 
         if filters is not None and not isinstance(filters, VectorSearchFilter):
             raise TypeError("Filters must be a VectorSearchFilter instance or None.")
+
+        normalized_min_score = self._validate_min_score(min_score)
 
         if len(query_vector) != self._vector_size:
             raise ValueError(
@@ -460,25 +509,55 @@ class QdrantVectorStore(VectorStore):
 
         query_filter = self._build_query_filter(filters)
 
+        # Without a threshold, Qdrant can safely apply top-k itself.
+        #
+        # With a threshold, retrieving only `limit` points before local
+        # filtering could return fewer than `limit` qualifying results.
+        # The collection count is therefore used as a safe upper bound.
+        if normalized_min_score is None:
+            candidate_limit = limit
+        else:
+            candidate_limit = self.count
+
+            if candidate_limit == 0:
+                return ()
+
         response = self._client.query_points(
             collection_name=self._collection_name,
             query=normalized_vector,
             query_filter=query_filter,
-            limit=limit,
+            limit=candidate_limit,
+            score_threshold=None,
             with_payload=True,
             with_vectors=True,
         )
 
-        results = []
+        results: list[VectorSearchResult] = []
 
         for point in response.points:
+            score = float(point.score)
+
+            # Apply PlugRAG's inclusive threshold semantics locally.
+            if (
+                normalized_min_score is not None
+                and score < normalized_min_score
+            ):
+                continue
+
             embedded_chunk = self._from_record(point)
+
             results.append(
                 VectorSearchResult(
                     embedded_chunk=embedded_chunk,
-                    score=float(point.score),
+                    score=score,
                 )
             )
+
+            # Qdrant returns points in descending similarity order.
+            # Once enough qualifying results are collected, the top-k
+            # result set is complete.
+            if len(results) == limit:
+                break
 
         return tuple(results)
 

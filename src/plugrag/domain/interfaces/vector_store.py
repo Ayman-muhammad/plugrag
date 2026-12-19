@@ -65,9 +65,10 @@ class VectorStore(Protocol):
         query_vector: Sequence[float],
         limit: int = 5,
         filters: VectorSearchFilter | None = None,
+        min_score: float | None = None,
     ) -> tuple[VectorSearchResult, ...]:
         """
-        Retrieve the most similar chunks satisfying optional filters.
+        Retrieve the most similar chunks satisfying optional constraints.
 
         Args:
             query_vector:
@@ -77,8 +78,14 @@ class VectorStore(Protocol):
             filters:
                 Optional exact-match constraints on source,
                 document ID, and top-level metadata fields.
+            min_score:
+                Optional inclusive minimum similarity score. Results
+                with scores below this value must be excluded.
 
         All supplied filter conditions use AND semantics.
+
+        Similarity thresholding and filtering must happen before
+        applying the result limit.
 
         Results must be ordered from highest to lowest similarity.
         """

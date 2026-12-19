@@ -5,7 +5,7 @@ Responsibilities:
     - Validate embedded chunks before indexing.
     - Enforce embedding model consistency.
     - Embed natural-language search queries.
-    - Validate optional retrieval filters.
+    - Validate optional retrieval filters and score thresholds.
     - Delegate persistence, filtering, and similarity ranking to VectorStore.
     - Return structured retrieval results.
 
@@ -108,17 +108,47 @@ class VectorStoreService:
 
         return len(batch)
 
+    @staticmethod
+    def _validate_min_score(min_score: float | None) -> float | None:
+        """
+        Validate and normalize an optional minimum similarity score.
+
+        The value must be a finite integer or float. Booleans are
+        explicitly rejected even though bool is a subclass of int.
+
+        No universal numeric range is imposed here. The configured
+        vector metric defines the interpretation of its scores.
+        """
+
+        if min_score is None:
+            return None
+
+        if isinstance(min_score, bool) or not isinstance(
+            min_score,
+            (int, float),
+        ):
+            raise TypeError("Minimum score must be a numeric value or None.")
+
+        normalized_score = float(min_score)
+
+        if not isfinite(normalized_score):
+            raise ValueError("Minimum score must be finite.")
+
+        return normalized_score
+
     def search(
         self,
         query: str,
         limit: int = 5,
         filters: VectorSearchFilter | None = None,
+        min_score: float | None = None,
     ) -> tuple[VectorSearchResult, ...]:
         """
         Search for chunks semantically similar to a natural-language query.
 
         The configured embedding model converts the query into a vector.
-        The vector store performs filtering and similarity retrieval.
+        The vector store performs filtering, thresholding, and similarity
+        retrieval.
 
         Args:
             query:
@@ -128,6 +158,9 @@ class VectorStoreService:
             filters:
                 Optional exact-match constraints on source,
                 document ID, and top-level metadata fields.
+            min_score:
+                Optional inclusive minimum similarity score. Results
+                below this score are excluded.
 
         Returns:
             Similarity-ranked search results.
@@ -145,6 +178,8 @@ class VectorStoreService:
 
         if filters is not None and not isinstance(filters, VectorSearchFilter):
             raise TypeError("Filters must be a VectorSearchFilter instance or None.")
+
+        normalized_min_score = self._validate_min_score(min_score)
 
         vectors = self._embedder.embed([query.strip()])
 
@@ -181,4 +216,5 @@ class VectorStoreService:
             query_vector=query_vector,
             limit=limit,
             filters=filters,
+            min_score=normalized_min_score,
         )

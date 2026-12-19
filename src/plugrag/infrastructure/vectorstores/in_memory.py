@@ -20,6 +20,7 @@ Storage characteristics:
     - One vector dimension per store.
     - Cosine similarity retrieval.
     - Metadata-aware exact-match filtering.
+    - Optional minimum similarity score.
     - Defensive copying at storage boundaries.
 """
 
@@ -180,15 +181,21 @@ class InMemoryVectorStore:
         query_vector: Sequence[float],
         limit: int = 5,
         filters: VectorSearchFilter | None = None,
+        min_score: float | None = None,
     ) -> tuple[VectorSearchResult, ...]:
         """
-        Return the most similar stored chunks satisfying optional filters.
+        Return the most similar stored chunks satisfying retrieval constraints.
 
         Similarity is calculated using cosine similarity.
 
-        Filtering happens before similarity calculation. This ensures
-        that the requested limit applies to matching records rather
-        than to the unfiltered collection.
+        Filtering and minimum-score thresholding happen before sorting
+        and applying the result limit. Therefore, the limit applies to
+        qualifying records rather than to records that would later
+        be discarded.
+
+        The minimum score is inclusive: a result is retained when
+        score >= min_score. When min_score is None, no score threshold
+        is applied.
 
         Ties are resolved by chunk_id in ascending lexical order,
         ensuring deterministic output.
@@ -206,6 +213,8 @@ class InMemoryVectorStore:
         if filters is not None and not isinstance(filters, VectorSearchFilter):
             raise TypeError("Filters must be a VectorSearchFilter instance or None.")
 
+        normalized_min_score = self._validate_min_score(min_score)
+
         with self._lock:
             if not self._records:
                 return ()
@@ -222,17 +231,26 @@ class InMemoryVectorStore:
                 if self._matches_filter(embedded_chunk, filters)
             )
 
-            scored_results = [
-                (
-                    cosine_similarity(
-                        normalized_query,
-                        embedded_chunk.vector,
-                    ),
-                    chunk_id,
-                    embedded_chunk,
+            scored_results = []
+
+            for chunk_id, embedded_chunk in matching_records:
+                score = cosine_similarity(
+                    normalized_query,
+                    embedded_chunk.vector,
                 )
-                for chunk_id, embedded_chunk in matching_records
-            ]
+
+                # Apply the threshold before sorting and top-k selection.
+                # This ensures lower-scoring records do not consume slots
+                # that could be occupied by qualifying records.
+                if (
+                    normalized_min_score is not None
+                    and score < normalized_min_score
+                ):
+                    continue
+
+                scored_results.append(
+                    (score, chunk_id, embedded_chunk)
+                )
 
             scored_results.sort(
                 key=lambda item: (-item[0], item[1])
@@ -280,6 +298,31 @@ class InMemoryVectorStore:
                 return False
 
         return True
+
+    @staticmethod
+    def _validate_min_score(
+        min_score: float | None,
+    ) -> float | None:
+        """
+        Validate and normalize an optional minimum similarity score.
+
+        Scores are required to be finite numeric values. No fixed
+        [-1, 1] restriction is imposed here; the vector store applies
+        the threshold to the scores produced by its similarity metric.
+        """
+
+        if min_score is None:
+            return None
+
+        if isinstance(min_score, bool) or not isinstance(min_score, (int, float)):
+            raise TypeError("Minimum score must be a numeric value or None.")
+
+        normalized_score = float(min_score)
+
+        if not isfinite(normalized_score):
+            raise ValueError("Minimum score must be finite.")
+
+        return normalized_score
 
     @property
     def count(self) -> int:
