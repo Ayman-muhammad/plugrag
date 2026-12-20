@@ -4,29 +4,39 @@ Application service for evaluating semantic retrieval quality.
 
 The service executes an EvaluationDataset against an injected retrieval
 service, calculates retrieval metrics, measures latency, isolates
-individual case failures, and produces an aggregate evaluation report.
+individual case failures, and produces aggregate evaluation reports.
+
+An optional application-owned EvaluationRepository enables benchmark
+runs to be persisted without coupling evaluation orchestration to a
+specific storage technology.
 
 Architectural responsibilities:
     - Coordinate retrieval evaluation through the application layer.
     - Keep evaluation orchestration independent of infrastructure adapters.
     - Calculate metrics using pure application-level functions.
-    - Isolate individual case failures without aborting an entire dataset.
+    - Isolate individual case failures without aborting a dataset.
     - Produce validated, immutable result models.
+    - Optionally persist complete, reproducible evaluation runs.
 
 The service deliberately does not depend on Qdrant, the in-memory vector
-store, embedding implementations, or other infrastructure adapters.
+store, embedding implementations, JSON, or filesystem layout.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from statistics import fmean
 from time import perf_counter
+from typing import Any
 
+from plugrag.application.evaluation.evaluation_repository import (
+    EvaluationRepository,
+)
 from plugrag.application.evaluation.evaluation_result import (
     EvaluationCaseResult,
     EvaluationCaseStatus,
     EvaluationDatasetResult,
     RetrievalMetrics,
 )
+from plugrag.application.evaluation.evaluation_run import EvaluationRun
 from plugrag.application.evaluation.metrics import (
     precision_at_k,
     recall_at_k,
@@ -39,7 +49,7 @@ from plugrag.domain.models.evaluation_dataset import EvaluationDataset
 
 class EvaluationService:
     """
-    Execute retrieval benchmarks and produce quality reports.
+    Execute retrieval benchmarks and optionally persist their results.
 
     Args:
         retrieval_service:
@@ -48,19 +58,19 @@ class EvaluationService:
         cutoffs:
             Positive, unique retrieval cutoffs used for metric calculation.
             Defaults to (1, 3, 5).
+        evaluation_repository:
+            Optional application-owned persistence port. When provided,
+            it enables evaluate_and_save().
 
-    Each evaluation case is isolated. An ordinary exception during one
-    query is recorded in that case's result and does not prevent subsequent
-    cases from being evaluated.
-
-    The service uses the retrieval service's public search contract. It
-    does not access the underlying vector store or embedder directly.
+    Quality aggregates use successful cases only. Average latency includes
+    every attempted case, including failed evaluations.
     """
 
     def __init__(
         self,
         retrieval_service: VectorStoreService,
         cutoffs: Sequence[int] = (1, 3, 5),
+        evaluation_repository: EvaluationRepository | None = None,
     ) -> None:
         if not isinstance(retrieval_service, VectorStoreService):
             raise TypeError(
@@ -84,7 +94,23 @@ class EvaluationService:
 
             normalized_cutoffs.append(cutoff)
 
+        # Validate the injected persistence port structurally. This keeps
+        # the application layer independent of concrete infrastructure
+        # repository implementations.
+        if evaluation_repository is not None:
+            required_methods = ("save", "get", "list_runs", "delete")
+
+            if any(
+                not callable(getattr(evaluation_repository, method, None))
+                for method in required_methods
+            ):
+                raise TypeError(
+                    "evaluation_repository must implement the "
+                    "EvaluationRepository contract."
+                )
+
         self._retrieval_service = retrieval_service
+        self._evaluation_repository = evaluation_repository
         self._cutoffs = tuple(sorted(normalized_cutoffs))
         self._retrieval_limit = max(self._cutoffs)
 
@@ -98,34 +124,16 @@ class EvaluationService:
         dataset: EvaluationDataset,
     ) -> EvaluationDatasetResult:
         """
-        Evaluate every case in a dataset.
+        Evaluate every case in a dataset without persisting the result.
 
-        The retrieval service receives each case's query, filters, and
-        minimum-score threshold. Retrieval results are expected to be
-        ranked from highest to lowest similarity.
-
-        Quality aggregates use successful cases only. Average latency
-        includes every attempted case, including failed evaluations.
-
-        Args:
-            dataset:
-                Validated evaluation dataset.
-
-        Returns:
-            A validated dataset-level report containing individual case
-            results and aggregate metrics.
-
-        Raises:
-            TypeError:
-                If dataset is not an EvaluationDataset.
+        This method preserves the original evaluation behaviour and
+        remains usable whether or not a repository was injected.
         """
         if not isinstance(dataset, EvaluationDataset):
             raise TypeError(
                 "dataset must be an EvaluationDataset instance."
             )
 
-        # Evaluate cases independently so that one failure cannot prevent
-        # the remaining benchmark queries from executing.
         case_results = tuple(
             self._evaluate_case(case)
             for case in dataset.cases
@@ -139,8 +147,7 @@ class EvaluationService:
 
         aggregate_metrics: dict[int, RetrievalMetrics] = {}
 
-        # Failed cases are excluded from quality aggregates. Their failure
-        # diagnostics remain available in the individual case results.
+        # Failed cases are excluded from quality aggregates.
         if successful_results:
             for cutoff in self._cutoffs:
                 aggregate_metrics[cutoff] = RetrievalMetrics(
@@ -158,8 +165,7 @@ class EvaluationService:
                     ),
                 )
 
-        # Latency measures the complete evaluation attempt, not only
-        # successful retrievals.
+        # Latency includes all attempted cases, including failures.
         average_latency_ms = fmean(
             result.latency_ms
             for result in case_results
@@ -173,6 +179,81 @@ class EvaluationService:
             average_latency_ms=average_latency_ms,
         )
 
+    def evaluate_and_save(
+        self,
+        dataset: EvaluationDataset,
+        configuration: Mapping[str, Any] | None = None,
+    ) -> EvaluationRun:
+        """
+        Execute a benchmark and persist its complete evaluation run.
+
+        The caller supplies configuration metadata explicitly. The service
+        does not inspect private retrieval-service or infrastructure state
+        to guess which model, vector store, or retrieval settings were used.
+
+        Args:
+            dataset:
+                Validated evaluation dataset.
+            configuration:
+                Optional JSON-compatible configuration metadata describing
+                the benchmark execution.
+
+        Returns:
+            The EvaluationRun successfully submitted to the repository.
+
+        Raises:
+            RuntimeError:
+                If no evaluation repository was injected.
+            TypeError:
+                If the dataset or configuration has an invalid type, or
+                configuration contains unsupported Python value types.
+            ValueError:
+                If configuration contains invalid values, such as
+                non-finite floating-point numbers or invalid strings.
+            EvaluationRepositoryError:
+                Not raised or wrapped here; repository exceptions propagate
+                unchanged from the injected repository.
+
+        Notes:
+            Exceptions raised by the injected repository propagate
+            unchanged. A benchmark must not be reported as successfully
+            persisted when storage fails.
+
+            Retrieval evaluation is completed before the run is saved.
+            Consequently, invalid nested configuration values are detected
+            when EvaluationRun validates the completed result.
+        """
+        if self._evaluation_repository is None:
+            raise RuntimeError(
+                "evaluate_and_save requires an injected "
+                "EvaluationRepository."
+            )
+
+        if not isinstance(dataset, EvaluationDataset):
+            raise TypeError(
+                "dataset must be an EvaluationDataset instance."
+            )
+
+        if configuration is None:
+            normalized_configuration: Mapping[str, Any] = {}
+        elif isinstance(configuration, Mapping):
+            normalized_configuration = configuration
+        else:
+            raise TypeError("configuration must be a mapping or None.")
+
+        result = self.evaluate(dataset)
+
+        run = EvaluationRun(
+            result=result,
+            configuration=normalized_configuration,
+        )
+
+        # Do not suppress repository exceptions. The caller must know
+        # whether the completed run was successfully persisted.
+        self._evaluation_repository.save(run)
+
+        return run
+
     def _evaluate_case(
         self,
         case: EvaluationCase,
@@ -180,17 +261,9 @@ class EvaluationService:
         """
         Evaluate one case while isolating its failures.
 
-        Retrieval, result validation, and metric calculation are performed
-        inside the case boundary. An ordinary exception produces a failed
-        result with diagnostic information rather than terminating the
-        entire dataset evaluation.
-
-        Args:
-            case:
-                Validated evaluation case.
-
-        Returns:
-            A successful or failed evaluation case result.
+        Ordinary retrieval, result-validation, and metric-calculation
+        exceptions are recorded against the affected case. Process-level
+        interrupts and termination signals are not swallowed.
         """
         started_at = perf_counter()
 
@@ -220,8 +293,6 @@ class EvaluationService:
 
                 retrieved_chunk_ids.append(chunk_id)
 
-            # The metrics functions independently validate their inputs.
-            # All cutoffs operate on the same ranked retrieval response.
             metrics = {
                 cutoff: RetrievalMetrics(
                     precision=precision_at_k(
@@ -254,12 +325,8 @@ class EvaluationService:
             )
 
         except Exception as error:  # noqa: BLE001
-            # Deliberately isolate ordinary per-case failures.
-            #
-            # KeyboardInterrupt and SystemExit are not caught because they
-            # inherit directly from BaseException rather than Exception.
-            # This allows process termination and user interrupts to work
-            # normally.
+            # Isolate ordinary per-case failures. KeyboardInterrupt and
+            # SystemExit inherit from BaseException and remain uncaught.
             latency_ms = (perf_counter() - started_at) * 1000.0
 
             return EvaluationCaseResult(
