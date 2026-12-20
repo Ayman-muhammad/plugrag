@@ -1,6 +1,22 @@
 
-"""Public application services and models for retrieval evaluation."""
+"""
+Public application API for retrieval evaluation and experiment comparison.
 
+The package exposes application-owned models, contracts, metrics, and
+services. Infrastructure implementations remain in their own package.
+"""
+
+from plugrag.application.evaluation.comparison_result import (
+    EvaluationCaseComparison,
+    EvaluationCaseTransition,
+    EvaluationComparisonResult,
+    RetrievalMetricDelta,
+)
+from plugrag.application.evaluation.comparison_service import (
+    EvaluationComparisonError,
+    EvaluationComparisonService,
+    EvaluationRunNotFoundError,
+)
 from plugrag.application.evaluation.evaluation_repository import (
     EvaluationRepository,
 )
@@ -19,12 +35,19 @@ from plugrag.application.evaluation.metrics import (
 )
 
 __all__ = [
+    "EvaluationCaseComparison",
     "EvaluationCaseResult",
     "EvaluationCaseStatus",
+    "EvaluationCaseTransition",
+    "EvaluationComparisonError",
+    "EvaluationComparisonResult",
+    "EvaluationComparisonService",
     "EvaluationDatasetResult",
     "EvaluationRepository",
     "EvaluationRun",
+    "EvaluationRunNotFoundError",
     "EvaluationService",
+    "RetrievalMetricDelta",
     "RetrievalMetrics",
     "precision_at_k",
     "recall_at_k",
