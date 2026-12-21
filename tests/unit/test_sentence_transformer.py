@@ -1,6 +1,14 @@
 
+"""Tests for the Sentence Transformers embedding adapter."""
+
 import numpy as np
 import pytest
+import torch
+
+from plugrag.domain.exceptions import (
+    EmbeddingProviderError,
+    PlugRAGOperationalError,
+)
 from plugrag.infrastructure.embeddings.sentence_transformer import (
     SentenceTransformerEmbedder,
 )
@@ -83,3 +91,59 @@ def test_invalid_output_shape_raises_value_error():
 
     with pytest.raises(ValueError):
         embedder.embed(["First sentence"])
+
+
+@pytest.mark.parametrize(
+    "operational_exception",
+    [
+        torch.OutOfMemoryError("simulated accelerator memory exhaustion"),
+        torch.AcceleratorError("simulated accelerator failure"),
+    ],
+    ids=["out-of-memory", "accelerator-error"],
+)
+def test_recognized_torch_failures_become_embedding_provider_errors(
+    operational_exception,
+):
+    class FailingModel:
+        def encode(self, *args, **kwargs):
+            raise operational_exception
+
+    embedder = SentenceTransformerEmbedder(model=FailingModel())
+
+    with pytest.raises(EmbeddingProviderError) as exc_info:
+        embedder.embed(["First sentence"])
+
+    assert isinstance(
+        exc_info.value,
+        PlugRAGOperationalError,
+    )
+    assert exc_info.value.__cause__ is operational_exception
+
+
+def test_unrecognized_runtime_error_is_not_translated():
+    original_error = RuntimeError("unexpected model implementation failure")
+
+    class FailingModel:
+        def encode(self, *args, **kwargs):
+            raise original_error
+
+    embedder = SentenceTransformerEmbedder(model=FailingModel())
+
+    with pytest.raises(RuntimeError) as exc_info:
+        embedder.embed(["First sentence"])
+
+    assert exc_info.value is original_error
+    assert exc_info.value.__cause__ is None
+
+
+def test_invalid_model_output_is_not_translated():
+    class InvalidModel:
+        def encode(self, *args, **kwargs):
+            return np.array([0.1, 0.2, 0.3])
+
+    embedder = SentenceTransformerEmbedder(model=InvalidModel())
+
+    with pytest.raises(ValueError) as exc_info:
+        embedder.embed(["First sentence"])
+
+    assert not isinstance(exc_info.value, EmbeddingProviderError)

@@ -1,8 +1,17 @@
-"""Provider-specific exceptions raised by the Ollama adapter."""
+"""Provider-specific exceptions raised by the Ollama adapter.
+
+These exceptions preserve Ollama-specific failure information while
+participating in PlugRAG's shared operational exception hierarchy.
+
+The application layer can catch PlugRAGOperationalError without
+depending on Ollama-specific infrastructure types.
+"""
+
+from plugrag.domain.exceptions import PlugRAGOperationalError
 
 
-class OllamaProviderError(RuntimeError):
-    """Base exception for Ollama provider failures."""
+class OllamaProviderError(PlugRAGOperationalError):
+    """Base exception for recognized Ollama provider failures."""
 
 
 class OllamaConnectionError(OllamaProviderError):
@@ -13,6 +22,7 @@ class OllamaHTTPError(OllamaProviderError):
     """Raised when Ollama returns an unsuccessful HTTP status."""
 
     def __init__(self, status_code: int) -> None:
+        """Initialize an HTTP failure with its validated status code."""
         if isinstance(status_code, bool) or not isinstance(status_code, int):
             raise TypeError("status_code must be an integer.")
 

@@ -1,3 +1,4 @@
+
 """
 Application-level token-counting contract.
 
@@ -13,6 +14,10 @@ A counter may provide:
 
 The distinction is carried in every TokenCount result so callers
 cannot accidentally interpret an estimate as an exact measurement.
+
+Operational failures during counting are represented by
+TokenCountingError, allowing application services to handle recognized
+tokenizer failures without depending on infrastructure-specific errors.
 """
 
 from dataclasses import dataclass
@@ -79,6 +84,9 @@ class TokenCounter(Protocol):
         - Identify the tokenizer or estimation strategy consistently.
         - Set is_exact to False whenever the result is an estimate.
         - Do not silently modify the input text before counting it.
+        - Translate recognized operational failures into TokenCountingError.
+        - Preserve invalid-input and programming errors without disguising
+          them as operational failures.
 
     Tokenizer loading, model compatibility, caching, and optional
     dependencies belong to the concrete implementation, not this
@@ -101,8 +109,7 @@ class TokenCounter(Protocol):
                 If the supplied text is not a string.
             ValueError:
                 If the supplied text violates implementation constraints.
-            Exception:
-                Implementations may raise an appropriate exception when
-                their tokenizer or estimation strategy cannot complete.
+            TokenCountingError:
+                If a recognized operational failure prevents counting.
         """
         ...

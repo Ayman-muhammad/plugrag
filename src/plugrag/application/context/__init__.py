@@ -13,6 +13,9 @@ from plugrag.application.context.context_assembly_service import (
     ContextAssemblyService,
 )
 from plugrag.application.context.token_counter import TokenCount, TokenCounter
+from plugrag.application.context.token_counting_errors import (
+    TokenCountingError,
+)
 
 __all__ = [
     "ContextAssemblyPolicy",
@@ -23,4 +26,5 @@ __all__ = [
     "SelectedEvidence",
     "TokenCount",
     "TokenCounter",
+    "TokenCountingError",
 ]

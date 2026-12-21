@@ -19,6 +19,9 @@ Architectural boundaries:
     - The application layer continues to use the VectorStore interface.
     - Qdrant-specific IDs, filters, and payload formats remain inside
       this adapter.
+    - Recognized Qdrant API and local SQLite operational failures are
+      translated into the domain-owned VectorStoreError.
+    - Input validation and malformed stored data remain visible.
 
 Batch-write note:
     Input validation is completed before submitting a batch. Qdrant receives
@@ -45,15 +48,18 @@ from __future__ import annotations
 
 import json
 import math
+import sqlite3
 import struct
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 from uuid import UUID, uuid5
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
+from qdrant_client.http.exceptions import ApiException
 
+from plugrag.domain.exceptions import VectorStoreError
 from plugrag.domain.interfaces.vector_store import VectorStore
 from plugrag.domain.models.chunk import Chunk
 from plugrag.domain.models.embedded_chunk import EmbeddedChunk
@@ -63,6 +69,42 @@ from plugrag.domain.models.vector_search_result import VectorSearchResult
 # Fixed namespace makes UUID generation stable across application restarts.
 # Do not change this value after storing production data.
 _CHUNK_UUID_NAMESPACE = UUID("f4c2e0e8-7d61-4c4d-9f0d-8c4a0d7b21e3")
+
+
+class _OperationalQdrantClient:
+    """Translate recognized failures from Qdrant client operations.
+
+    This private boundary keeps third-party exception handling out of the
+    storage algorithms.
+
+    Only verified operational exception families are translated:
+        - ApiException: Qdrant HTTP/API and response-handling failures.
+        - sqlite3.Error: local Qdrant SQLite persistence failures.
+
+    Other exceptions deliberately propagate unchanged. In particular,
+    TypeError and ValueError must not be disguised as availability failures.
+    """
+
+    def __init__(self, client: QdrantClient) -> None:
+        self._client = client
+
+    def __getattr__(self, name: str) -> Any:
+        """Expose client attributes and guard callable operations."""
+
+        attribute = getattr(self._client, name)
+
+        if not callable(attribute):
+            return attribute
+
+        def execute(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return attribute(*args, **kwargs)
+            except (ApiException, sqlite3.Error) as exc:
+                raise VectorStoreError(
+                    f"Qdrant client operation {name!r} failed."
+                ) from exc
+
+        return execute
 
 
 class QdrantVectorStore(VectorStore):
@@ -113,9 +155,19 @@ class QdrantVectorStore(VectorStore):
         if client is None:
             storage_path = Path(path)
             storage_path.mkdir(parents=True, exist_ok=True)
-            self._client = QdrantClient(path=str(storage_path))
+
+            try:
+                qdrant_client = QdrantClient(path=str(storage_path))
+            except (ApiException, sqlite3.Error) as exc:
+                raise VectorStoreError(
+                    "Could not initialize the local Qdrant client."
+                ) from exc
         else:
-            self._client = client
+            qdrant_client = client
+
+        # Keep the underlying client private behind a consistent operational
+        # exception boundary. Injected-client ownership is unchanged.
+        self._client = _OperationalQdrantClient(qdrant_client)
 
         self._ensure_collection()
 
@@ -181,8 +233,7 @@ class QdrantVectorStore(VectorStore):
     def _build_query_filter(
         filters: VectorSearchFilter | None,
     ) -> models.Filter | None:
-        """
-        Translate a domain filter into a native Qdrant payload filter.
+        """Translate a domain filter into a native Qdrant payload filter.
 
         Every condition is placed in Qdrant's `must` collection.
         Qdrant therefore requires all conditions to match.
@@ -244,8 +295,7 @@ class QdrantVectorStore(VectorStore):
 
     @staticmethod
     def _inclusive_score_threshold(min_score: float) -> float:
-        """
-        Convert an inclusive domain threshold into a strict Qdrant threshold.
+        """Convert an inclusive domain threshold into a strict Qdrant threshold.
 
         Qdrant's native score_threshold excludes scores equal to the supplied
         threshold. PlugRAG, however, must retain scores equal to min_score.
@@ -288,12 +338,12 @@ class QdrantVectorStore(VectorStore):
             struct.pack("!f", rounded),
         )[0]
 
+        # Positive float32 bit patterns increase with numeric value.
+        # Negative float32 bit patterns decrease with numeric value.
+        # Increasing the bit pattern moves to the preceding number.
         if rounded > 0.0:
-            # Positive float32 bit patterns increase with numeric value.
             bits -= 1
         elif rounded < 0.0:
-            # Negative float32 bit patterns decrease with numeric value.
-            # Increasing the bit pattern moves to the preceding number.
             bits += 1
         else:
             # The predecessor of either signed zero is the smallest
@@ -432,8 +482,7 @@ class QdrantVectorStore(VectorStore):
         self,
         embedded_chunks: Sequence[EmbeddedChunk],
     ) -> None:
-        """
-        Insert or replace multiple embedded chunks.
+        """Insert or replace multiple embedded chunks.
 
         All inputs are validated before the Qdrant write is submitted.
         Duplicate chunk IDs in one batch are rejected to avoid ambiguous
@@ -520,8 +569,7 @@ class QdrantVectorStore(VectorStore):
         filters: VectorSearchFilter | None = None,
         min_score: float | None = None,
     ) -> tuple[VectorSearchResult, ...]:
-        """
-        Return nearest chunks satisfying optional retrieval constraints.
+        """Return nearest chunks satisfying optional retrieval constraints.
 
         Payload filters are evaluated by Qdrant.
 
@@ -579,16 +627,15 @@ class QdrantVectorStore(VectorStore):
 
         query_filter = self._build_query_filter(filters)
 
-        # Qdrant applies the native threshold before top-k selection.
-        # For thresholds in (-1, 1], convert the inclusive PlugRAG boundary
-        # into an equivalent strict float32 boundary.
-        #
-        # At or below -1.0, every valid cosine score qualifies. No native
-        # threshold is necessary, so Qdrant can simply return the requested
-        # top-k.
         if normalized_min_score is None or normalized_min_score <= -1.0:
+            # At or below -1.0, every valid cosine score qualifies. No native
+            # threshold is necessary, so Qdrant can simply return the requested
+            # top-k.
             score_threshold = None
         else:
+            # Qdrant applies the native threshold before top-k selection.
+            # For thresholds in (-1, 1], convert the inclusive PlugRAG boundary
+            # into an equivalent strict float32 boundary.
             score_threshold = self._inclusive_score_threshold(
                 normalized_min_score
             )
@@ -671,8 +718,7 @@ class QdrantVectorStore(VectorStore):
             )
 
     def close(self) -> None:
-        """
-        Close the underlying client only when this adapter created it.
+        """Close the underlying client only when this adapter created it.
 
         Injected clients remain the responsibility of their creator.
         """
