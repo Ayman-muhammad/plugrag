@@ -4,7 +4,7 @@ Qdrant vector storage adapter.
 
 This adapter implements the domain VectorStore contract using Qdrant.
 
-It supports:
+Capabilities:
     - Persistent local storage without a separate Qdrant server.
     - Injected Qdrant clients for testing and server deployments.
     - Deterministic mapping from PlugRAG chunk IDs to Qdrant UUIDs.
@@ -13,15 +13,23 @@ It supports:
     - Exact-match payload filtering.
     - Inclusive minimum similarity score filtering.
     - Batch upserts after complete input validation.
+    - Explicit resource ownership and lifecycle management.
 
 Architectural boundaries:
     - The domain layer does not import Qdrant.
     - The application layer continues to use the VectorStore interface.
     - Qdrant-specific IDs, filters, and payload formats remain inside
-      this adapter.
+      this infrastructure adapter.
     - Recognized Qdrant API and local SQLite operational failures are
       translated into the domain-owned VectorStoreError.
     - Input validation and malformed stored data remain visible.
+
+Resource ownership:
+    - A client constructed by this adapter is owned by the adapter.
+    - An injected client remains owned by its creator.
+    - Failed collection initialization releases an internally owned
+      client before propagating the original initialization failure.
+    - Cleanup failures never replace the original initialization error.
 
 Batch-write note:
     Input validation is completed before submitting a batch. Qdrant receives
@@ -51,6 +59,7 @@ import math
 import sqlite3
 import struct
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, Self
 from uuid import UUID, uuid5
@@ -108,8 +117,7 @@ class _OperationalQdrantClient:
 
 
 class QdrantVectorStore(VectorStore):
-    """
-    Qdrant-backed implementation of the PlugRAG VectorStore interface.
+    """Qdrant-backed implementation of the PlugRAG VectorStore interface.
 
     Args:
         vector_size:
@@ -135,6 +143,7 @@ class QdrantVectorStore(VectorStore):
         collection_name: str = "plugrag_chunks",
         client: QdrantClient | None = None,
     ) -> None:
+        # Validate configuration before allocating external resources.
         if isinstance(vector_size, bool) or not isinstance(vector_size, int):
             raise TypeError("Vector size must be an integer.")
 
@@ -150,6 +159,9 @@ class QdrantVectorStore(VectorStore):
         self._vector_size = vector_size
         self._model_name = model_name.strip()
         self._collection_name = collection_name.strip()
+
+        # Ownership is established before initialization so that cleanup
+        # can make the correct decision if collection setup fails.
         self._owns_client = client is None
 
         if client is None:
@@ -166,10 +178,25 @@ class QdrantVectorStore(VectorStore):
             qdrant_client = client
 
         # Keep the underlying client private behind a consistent operational
-        # exception boundary. Injected-client ownership is unchanged.
+        # exception boundary. Injected-client ownership remains unchanged.
         self._client = _OperationalQdrantClient(qdrant_client)
 
-        self._ensure_collection()
+        # Construction is not complete until collection initialization
+        # succeeds. If it fails, no caller receives this adapter and therefore
+        # no caller can invoke close() on its internally owned client.
+        #
+        # The finally block guarantees cleanup even when initialization is
+        # interrupted. suppress(Exception) prevents a cleanup failure from
+        # replacing the original initialization exception.
+        initialization_succeeded = False
+
+        try:
+            self._ensure_collection()
+            initialization_succeeded = True
+        finally:
+            if not initialization_succeeded and self._owns_client:
+                with suppress(Exception):
+                    self._client.close()
 
     def _ensure_collection(self) -> None:
         """Create the collection or validate an existing collection."""
@@ -727,7 +754,11 @@ class QdrantVectorStore(VectorStore):
             self._client.close()
 
     def __enter__(self) -> Self:
+        """Return this adapter as a context manager resource."""
+
         return self
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
+        """Release an internally owned client when leaving the context."""
+
         self.close()

@@ -1,9 +1,9 @@
-
 """Tests for the Qdrant vector storage adapter."""
 
 import pytest
 from qdrant_client import QdrantClient
 
+import plugrag.infrastructure.vectorstores.qdrant as qdrant_module
 from plugrag.domain.models import Chunk, EmbeddedChunk
 from plugrag.infrastructure.vectorstores.qdrant import QdrantVectorStore
 
@@ -109,6 +109,8 @@ def test_get_returns_none_for_unknown_chunk(store) -> None:
 
 
 def test_get_preserves_complete_chunk_provenance(store) -> None:
+    """Verify retrieval preserves chunk data without deleting the stored chunk."""
+
     original = make_embedded_chunk("chunk-1")
 
     store.upsert(original)
@@ -125,6 +127,10 @@ def test_get_preserves_complete_chunk_provenance(store) -> None:
     assert retrieved.chunk.metadata == original.chunk.metadata
     assert retrieved.vector == original.vector
     assert retrieved.model_name == original.model_name
+
+    # Retrieval must be non-destructive.
+    assert store.get("chunk-1") == original
+    assert store.count == 1
 
 
 def test_get_returns_independent_metadata(store) -> None:
@@ -380,6 +386,91 @@ def test_injected_client_is_not_closed_by_adapter() -> None:
 
     # The creator of an injected client retains ownership.
     assert client.collection_exists("ownership_test")
+
+    client.close()
+
+
+def test_owned_client_is_closed_when_collection_initialization_fails(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    """An internally created client must be released after failed startup."""
+
+    client = QdrantClient(":memory:")
+    original_close = client.close
+    close_calls = 0
+
+    def tracked_close() -> None:
+        nonlocal close_calls
+        close_calls += 1
+        original_close()
+
+    def create_client(*, path: str) -> QdrantClient:
+        """Return the test client in place of a persistent local client."""
+
+        return client
+
+    original_error = RuntimeError(
+        "simulated collection initialization failure"
+    )
+
+    def fail_collection_initialization(self) -> None:
+        raise original_error
+
+    monkeypatch.setattr(client, "close", tracked_close)
+    monkeypatch.setattr(qdrant_module, "QdrantClient", create_client)
+    monkeypatch.setattr(
+        QdrantVectorStore,
+        "_ensure_collection",
+        fail_collection_initialization,
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        QdrantVectorStore(
+            vector_size=VECTOR_SIZE,
+            model_name=MODEL_NAME,
+            path=tmp_path / "qdrant",
+            collection_name="failed_initialization",
+        )
+
+    # The original failure must remain the exception observed by the caller.
+    assert exc_info.value is original_error
+
+    # The adapter owns this client and must close it exactly once.
+    assert close_calls == 1
+
+
+def test_injected_client_remains_open_when_collection_initialization_fails(
+    monkeypatch,
+) -> None:
+    """A failed adapter construction must not close a caller-owned client."""
+
+    client = QdrantClient(":memory:")
+    original_error = RuntimeError(
+        "simulated collection initialization failure"
+    )
+
+    def fail_collection_initialization(self) -> None:
+        raise original_error
+
+    monkeypatch.setattr(
+        QdrantVectorStore,
+        "_ensure_collection",
+        fail_collection_initialization,
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        QdrantVectorStore(
+            vector_size=VECTOR_SIZE,
+            model_name=MODEL_NAME,
+            collection_name="injected_initialization_failure",
+            client=client,
+        )
+
+    assert exc_info.value is original_error
+
+    # The caller retains ownership, so the client must still be usable.
+    assert client.get_collections().collections == []
 
     client.close()
 
