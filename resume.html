@@ -1,0 +1,1936 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <meta name="description" content="Ayman Muhammad — AI and Machine Learning Engineering, AI Infrastructure, LLM Systems, Robotics, Backend and Full-Stack Engineering.">
+
+  <title>Ayman Muhammad | Engineering CV</title>
+
+  <style>
+    /* =========================================================
+       DOCUMENT DESIGN SYSTEM
+       ========================================================= */
+
+    :root {
+      --primary: #173f68;
+      --primary-dark: #102f4e;
+      --heading: #20364c;
+      --body: #253242;
+      --muted: #586779;
+      --border: #d5dee8;
+      --paper: #ffffff;
+      --screen-background: #edf1f5;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      padding: 30px 16px;
+      background: var(--screen-background);
+      color: var(--body);
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 10pt;
+      line-height: 1.48;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* =========================================================
+       PRINT CONTROL
+       ========================================================= */
+
+    .toolbar {
+      width: 210mm;
+      max-width: 100%;
+      margin: 0 auto 14px;
+      display: flex;
+      justify-content: flex-end;
+    }
+
+    .print-button {
+      border: none;
+      border-radius: 4px;
+      padding: 11px 19px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 10pt;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .print-button:hover {
+      background: var(--primary-dark);
+    }
+
+    /* =========================================================
+       MAIN DOCUMENT
+       ========================================================= */
+
+    .cv {
+      width: 210mm;
+      max-width: 100%;
+      min-height: 297mm;
+      margin: 0 auto;
+      padding: 17mm 18mm;
+      background: var(--paper);
+      box-shadow: 0 3px 18px rgba(20, 35, 50, 0.09);
+    }
+
+    /* =========================================================
+       HEADER
+       ========================================================= */
+
+    header {
+      margin-bottom: 17px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid var(--primary);
+    }
+
+    h1 {
+      margin: 0;
+      color: var(--primary);
+      font-size: 25pt;
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: 0.45px;
+    }
+
+    .headline {
+      margin-top: 8px;
+      margin-bottom: 11px;
+      color: var(--heading);
+      font-size: 10.2pt;
+      font-weight: 700;
+      line-height: 1.5;
+      letter-spacing: 0.35px;
+    }
+
+    .contact-information {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-top: 8px;
+    }
+
+    .contact-line {
+      display: block;
+      color: var(--muted);
+      font-size: 9pt;
+      overflow-wrap: anywhere;
+      word-break: normal;
+    }
+
+    .contact-label {
+      display: inline-block;
+      min-width: 76px;
+      color: var(--heading);
+      font-weight: 700;
+    }
+
+    .identity {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 9pt;
+    }
+
+    /* =========================================================
+       SECTIONS AND TYPOGRAPHY
+       ========================================================= */
+
+    section {
+      margin-top: 17px;
+    }
+
+    h2 {
+      margin: 0 0 8px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+      color: var(--primary);
+      font-size: 11.5pt;
+      font-weight: 800;
+      letter-spacing: 0.8px;
+      text-transform: uppercase;
+    }
+
+    h3 {
+      margin: 9px 0 3px;
+      color: var(--heading);
+      font-size: 10.3pt;
+      font-weight: 700;
+      line-height: 1.4;
+    }
+
+    p {
+      margin: 4px 0 7px;
+    }
+
+    ul {
+      margin: 4px 0 8px;
+      padding-left: 18px;
+    }
+
+    li {
+      margin: 3px 0;
+      padding-left: 1px;
+    }
+
+    /* =========================================================
+       PROJECT AND EXPERIENCE ENTRIES
+       ========================================================= */
+
+    .entry {
+      margin-bottom: 15px;
+      break-inside: auto;
+      page-break-inside: auto;
+    }
+
+    .entry-heading {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 5px 12px;
+    }
+
+    .entry-heading h3 {
+      margin-top: 9px;
+      margin-bottom: 2px;
+    }
+
+    .date {
+      color: var(--muted);
+      font-size: 9pt;
+      white-space: nowrap;
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    /* =========================================================
+       PRINTABLE URL PRESENTATION
+       URLs ARE PLAIN TEXT, NOT HYPERLINKS.
+       ========================================================= */
+
+    .url-block {
+      display: block;
+      margin: 5px 0 8px;
+      padding: 5px 7px;
+      border-left: 2px solid var(--border);
+      background: #f7f9fb;
+      color: #243e59;
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 8.5pt;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      white-space: normal;
+    }
+
+    .url-label {
+      display: block;
+      margin-bottom: 2px;
+      color: var(--heading);
+      font-size: 8.5pt;
+      font-weight: 700;
+    }
+
+    .url-value {
+      display: block;
+      color: #173f68;
+      font-weight: 400;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    /* =========================================================
+       TECHNICAL SKILLS
+       ========================================================= */
+
+    .tech {
+      margin-top: 5px;
+      color: var(--muted);
+      font-size: 9pt;
+    }
+
+    .skill-group {
+      margin: 5px 0;
+    }
+
+    .skill-group strong {
+      color: var(--heading);
+    }
+
+    .compact-list {
+      margin-top: 3px;
+      margin-bottom: 6px;
+    }
+
+    .availability {
+      margin-bottom: 2px;
+    }
+
+    /* =========================================================
+       RESPONSIVE SCREEN PRESENTATION
+       ========================================================= */
+
+    @media screen and (max-width: 700px) {
+      body {
+        padding: 10px;
+      }
+
+      .cv {
+        padding: 23px 19px;
+      }
+
+      h1 {
+        font-size: 22pt;
+      }
+
+      .headline {
+        font-size: 9.5pt;
+      }
+
+      .entry-heading {
+        display: block;
+      }
+
+      .date {
+        display: block;
+        margin-top: 3px;
+      }
+
+      .contact-label {
+        min-width: 70px;
+      }
+
+      .url-block {
+        font-size: 8pt;
+      }
+    }
+
+    /* =========================================================
+       A4 PRINT CONFIGURATION
+       ========================================================= */
+
+    @page {
+      size: A4;
+      margin: 13mm 14mm;
+    }
+
+    @media print {
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: auto;
+        background: #ffffff;
+        color: #111827;
+        font-size: 9.2pt;
+        line-height: 1.38;
+      }
+
+      .toolbar {
+        display: none !important;
+      }
+
+      .cv {
+        width: auto;
+        max-width: none;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+      }
+
+      header {
+        margin-bottom: 12px;
+        padding-bottom: 11px;
+      }
+
+      h1 {
+        font-size: 23pt;
+      }
+
+      h2 {
+        margin-bottom: 6px;
+        font-size: 10.5pt;
+      }
+
+      h3 {
+        font-size: 9.4pt;
+      }
+
+      section {
+        margin-top: 12px;
+      }
+
+      .entry {
+        margin-bottom: 10px;
+      }
+
+      .contact-line {
+        font-size: 8.4pt;
+      }
+
+      .url-block {
+        padding: 3px 5px;
+        background: #f7f9fb !important;
+        color: #173f68 !important;
+        font-size: 8pt;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .url-label {
+        font-size: 8pt;
+      }
+
+      .url-value {
+        color: #173f68 !important;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .tech {
+        font-size: 8.3pt;
+      }
+
+      p,
+      li {
+        orphans: 3;
+        widows: 3;
+      }
+
+      .entry-heading,
+      .url-block,
+      li {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      * {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+
+<body>
+
+  <div class="toolbar">
+    <button
+      class="print-button"
+      type="button"
+      onclick="window.print()">
+      Print / Save as PDF
+    </button>
+  </div>
+
+  <main class="cv">
+
+    <!-- =====================================================
+         PROFESSIONAL HEADER
+         ===================================================== -->
+
+    <header>
+
+      <h1>AYMAN MUHAMMAD</h1>
+
+      <div class="headline">
+        AI &amp; MACHINE LEARNING ENGINEER |
+        AI INFRASTRUCTURE &amp; LLM SYSTEMS |
+        ROBOTICS |
+        BACKEND &amp; FULL-STACK ENGINEERING
+      </div>
+
+      <div class="contact-information">
+
+        <div class="contact-line">
+          <span class="contact-label">Location:</span>
+          Kenya
+        </div>
+
+        <div class="contact-line">
+          <span class="contact-label">Phone:</span>
+          +254 741 939 367
+        </div>
+
+        <div class="contact-line">
+          <span class="contact-label">Email:</span>
+          ayman11muhammad@gmail.com
+        </div>
+
+        <div class="contact-line">
+          <span class="contact-label">LinkedIn:</span>
+          https://www.linkedin.com/in/ayman-ayman-muhammad-6905a937a
+        </div>
+
+        <div class="contact-line">
+          <span class="contact-label">GitHub:</span>
+          https://github.com/Ayman-muhammad
+        </div>
+
+        <div class="contact-line">
+          <span class="contact-label">Portfolio:</span>
+          https://portfolio-steel-kappa-24.vercel.app/
+        </div>
+
+      </div>
+
+      <div class="identity">
+        <strong>Official / Academic Name:</strong>
+        Ekalale Lokaale Simon
+      </div>
+
+    </header>
+
+    <!-- =====================================================
+         PROFESSIONAL SUMMARY
+         ===================================================== -->
+
+    <section>
+
+      <h2>Professional Summary</h2>
+
+      <p>
+        Software Engineer and Computer Science student focused on
+        Artificial Intelligence, Machine Learning, AI infrastructure,
+        backend engineering, and intelligent application development.
+        Experienced in designing and implementing modular software
+        systems, API-driven applications, AI-powered platforms,
+        document-processing pipelines, and robotics-oriented AI integrations.
+      </p>
+
+      <p>
+        Practical engineering experience includes Retrieval-Augmented
+        Generation (RAG), vector databases, embedding models, local
+        Large Language Model (LLM) inference, vision-language models,
+        computer vision, robotics middleware, and telemetry-oriented
+        monitoring systems. Experienced in connecting AI models to
+        application workflows through document ingestion, embedding
+        generation, retrieval, context construction, inference,
+        system integration, and validation.
+      </p>
+
+      <p>
+        Works across application and infrastructure boundaries,
+        with an emphasis on modular architecture, separation of concerns,
+        explicit component responsibilities, API contracts, persistence
+        abstractions, structured logging, automated testing, and
+        maintainable software. Technical experience includes Python,
+        FastAPI, Django, JavaScript, PHP, Kotlin, SQL, PostgreSQL,
+        MySQL, MongoDB, Qdrant, Ollama, and ROS 2.
+      </p>
+
+      <p>
+        Particularly interested in building reliable AI systems,
+        LLM infrastructure, machine learning applications,
+        multimodal systems, distributed software, and intelligent
+        robotics integrations.
+      </p>
+
+    </section>
+
+    <!-- =====================================================
+         EDUCATION
+         ===================================================== -->
+
+    <section>
+
+      <h2>Education</h2>
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>Bachelor of Science in Computer Science</h3>
+          <span class="date">Expected August 2028</span>
+        </div>
+
+        <p>
+          Mount Kenya University — Thika, Kenya
+        </p>
+
+        <p>
+          <strong>Relevant Coursework:</strong>
+          Data Structures and Algorithms, Database Systems,
+          Software Engineering, Operating Systems, Computer Networks,
+          Web Development, Computer Security, Discrete Mathematics,
+          Probability and Statistics, and Calculus.
+        </p>
+
+        <p>
+          <strong>Planned Postgraduate Study:</strong>
+          Master’s in Artificial Intelligence and Machine Learning,
+          Mount Kenya University — planned January 2028.
+        </p>
+
+      </div>
+
+    </section>
+
+    <!-- =====================================================
+         TECHNICAL SKILLS
+         ===================================================== -->
+
+    <section>
+
+      <h2>Technical Skills</h2>
+
+      <p class="skill-group">
+        <strong>Programming Languages:</strong>
+        Python, JavaScript, PHP, Java, Kotlin, SQL, HTML5, CSS3.
+      </p>
+
+      <p class="skill-group">
+        <strong>Backend Engineering:</strong>
+        FastAPI, Django, Node.js, Express.js, RESTful APIs,
+        API integration, backend architecture, middleware,
+        request validation, authentication, authorization,
+        role-based access control, business logic, and service integration.
+      </p>
+
+      <p class="skill-group">
+        <strong>Frontend Engineering:</strong>
+        React.js, Next.js, JavaScript, Bootstrap, jQuery,
+        responsive interfaces, application state, and
+        frontend-backend integration.
+      </p>
+
+      <p class="skill-group">
+        <strong>AI and LLM Engineering:</strong>
+        Retrieval-Augmented Generation, local LLM inference,
+        Ollama, Hugging Face, Qwen, vision-language models,
+        embedding models, semantic retrieval, vector search,
+        context assembly, document ingestion, and model integration.
+      </p>
+
+      <p class="skill-group">
+        <strong>Machine Learning and Computer Vision:</strong>
+        YOLO, OpenCV, ByteTrack, object detection,
+        multi-object tracking, image processing,
+        video processing, and machine learning concepts.
+      </p>
+
+      <p class="skill-group">
+        <strong>Databases and Data Engineering:</strong>
+        Qdrant, PostgreSQL, MySQL, MariaDB, MongoDB, SQLite,
+        Room, relational database design, schema design,
+        persistence abstractions, and metadata filtering.
+      </p>
+
+      <p class="skill-group">
+        <strong>Robotics and Edge AI:</strong>
+        ROS 2 Humble, NVIDIA Jetson AGX Orin, Linux,
+        Python robotics integration, edge AI, robot telemetry,
+        operational monitoring, and local model serving.
+      </p>
+
+      <p class="skill-group">
+        <strong>Mobile Development:</strong>
+        Android, Kotlin, Room, SQLite, Coroutines,
+        and application architecture.
+      </p>
+
+      <p class="skill-group">
+        <strong>Systems and Development Tools:</strong>
+        Linux, Git, GitHub, Docker, Ollama, Qdrant,
+        VS Code, Postman, XAMPP, command-line tools,
+        structured logging, automated testing, and debugging.
+      </p>
+
+      <p class="skill-group">
+        <strong>Cloud and Deployment:</strong>
+        AWS, Azure, Heroku, InfinityFree, Vercel,
+        deployment, and environment configuration.
+      </p>
+
+      <p class="skill-group">
+        <strong>Engineering Practices:</strong>
+        Modular architecture, separation of concerns,
+        object-oriented programming, API design,
+        database normalization, validation, secure file handling,
+        error handling, request correlation, testing, refactoring,
+        version control, documentation, and CI/CD fundamentals.
+      </p>
+
+    </section>
+
+    <!-- =====================================================
+         SELECTED ENGINEERING PROJECTS
+         ===================================================== -->
+
+    <section>
+
+      <h2>Selected Projects</h2>
+
+      <!-- ===================================================
+           PROJECT 1: PLUGRAG
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            1. PlugRAG — Modular RAG &amp; LLM Infrastructure Platform
+          </h3>
+          <span class="date">Completed</span>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/plugrag
+          </span>
+        </div>
+
+        <p>
+          Designed and implemented a modular Retrieval-Augmented
+          Generation platform that provides a structured pipeline
+          for ingesting documents, generating embeddings, persisting
+          vector representations, retrieving relevant information,
+          constructing model context, and integrating local LLM inference.
+        </p>
+
+        <p class="subheading">
+          Architecture and Component Design
+        </p>
+
+        <ul>
+
+          <li>
+            Structured the application around distinct processing
+            responsibilities, separating document ingestion,
+            text extraction and processing, chunking, embedding
+            generation, vector persistence, retrieval, context
+            construction, and language-model interaction.
+          </li>
+
+          <li>
+            Established component boundaries that keep document-format
+            handling separate from application-level ingestion
+            orchestration, allowing different document-processing
+            implementations to participate in a common workflow.
+          </li>
+
+          <li>
+            Designed the retrieval pipeline so that persistence,
+            similarity search, context preparation, and model
+            interaction remain separate responsibilities rather
+            than being coupled into a single processing component.
+          </li>
+
+          <li>
+            Introduced storage abstractions to separate application
+            retrieval behaviour from infrastructure-specific
+            persistence implementations, with Qdrant and in-memory
+            implementations supporting different execution contexts.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Document Ingestion and Data Processing
+        </p>
+
+        <ul>
+
+          <li>
+            Implemented multi-format document ingestion and
+            processing workflows to transform source documents
+            into structured content suitable for downstream
+            embedding and retrieval operations.
+          </li>
+
+          <li>
+            Incorporated SHA-256-based duplicate detection to
+            identify repeated document content and support
+            more controlled ingestion behaviour.
+          </li>
+
+          <li>
+            Implemented document chunking with associated
+            provenance and metadata, preserving information
+            needed to associate retrieved content with its
+            originating document.
+          </li>
+
+          <li>
+            Integrated Sentence Transformers using
+            <strong>BAAI/bge-small-en-v1.5</strong> to generate
+            384-dimensional vector embeddings for semantic retrieval.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Vector Storage and Retrieval
+        </p>
+
+        <ul>
+
+          <li>
+            Integrated Qdrant as the persistent vector database
+            for storing and retrieving document embeddings.
+          </li>
+
+          <li>
+            Configured cosine-similarity-based retrieval and
+            metadata filtering to support semantic document search
+            and controlled result selection.
+          </li>
+
+          <li>
+            Connected the embedding pipeline to vector persistence
+            through application-level abstractions, avoiding
+            unnecessary dependency of business logic on a
+            specific storage implementation.
+          </li>
+
+          <li>
+            Implemented retrieval and context-assembly workflows
+            that account for relevance, source information,
+            and context-budget constraints before LLM interaction.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          LLM Integration and API Infrastructure
+        </p>
+
+        <ul>
+
+          <li>
+            Integrated Ollama for local language-model inference,
+            connecting retrieved document context to the
+            model-interaction workflow.
+          </li>
+
+          <li>
+            Implemented FastAPI application interfaces with
+            structured request and response schemas, middleware,
+            and separated service responsibilities.
+          </li>
+
+          <li>
+            Added application and Qdrant readiness checks to
+            provide explicit visibility into the availability
+            of essential application and infrastructure dependencies.
+          </li>
+
+          <li>
+            Implemented structured logging and request correlation
+            using <strong>X-Request-ID</strong>, including
+            request-scoped context propagation to support
+            traceability across application processing.
+          </li>
+
+          <li>
+            Established automated unit and integration testing
+            and Ruff-based static code-quality checks to validate
+            application behaviour and maintain implementation consistency.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Python, FastAPI, Retrieval-Augmented Generation,
+          Sentence Transformers, BAAI/bge-small-en-v1.5,
+          384-dimensional embeddings, Qdrant, Ollama,
+          vector search, document processing, SHA-256,
+          middleware, structured logging, request correlation,
+          automated testing, and modular architecture.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 2: HUMANOID ROBOTICS
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            2. Autonomous Humanoid Robotics &amp; Multimodal AI Integration
+          </h3>
+          <span class="date">MKU Robotics Lab</span>
+        </div>
+
+        <p>
+          Worked on integrating locally hosted language and
+          vision-language models into humanoid robotics workflows,
+          with an emphasis on edge inference, robotics middleware,
+          model-to-system integration, and operational telemetry.
+        </p>
+
+        <p class="subheading">
+          Edge AI and Local Model Integration
+        </p>
+
+        <ul>
+
+          <li>
+            Worked with NVIDIA Jetson AGX Orin as the edge-computing
+            platform for local AI model execution within robotics
+            development workflows.
+          </li>
+
+          <li>
+            Integrated local model-serving workflows through Ollama,
+            working with <strong>Qwen 2.5 7B</strong> for language
+            inference and <strong>Qwen3-VL 8B</strong> for
+            vision-language capabilities.
+          </li>
+
+          <li>
+            Explored quantized model deployment on resource-constrained
+            hardware, considering model configuration, memory
+            requirements, local inference, and offline execution.
+          </li>
+
+          <li>
+            Worked with locally hosted models to investigate
+            how language and visual information can be incorporated
+            into robotics-oriented application workflows without
+            depending entirely on external inference services.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Robotics Middleware and System Boundaries
+        </p>
+
+        <ul>
+
+          <li>
+            Worked with ROS 2 Humble and Python-based robotics
+            components, considering the integration boundaries
+            between AI inference, application orchestration,
+            and robotics middleware.
+          </li>
+
+          <li>
+            Applied a separation between probabilistic AI model
+            outputs and deterministic robot-control responsibilities,
+            treating model-generated interpretations as information
+            that requires structured validation before downstream
+            control integration.
+          </li>
+
+          <li>
+            Explored the role of intermediate application logic
+            in interpreting model outputs and maintaining clear
+            boundaries between AI reasoning and robot-operation
+            components.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Robotics Telemetry and Monitoring
+        </p>
+
+        <ul>
+
+          <li>
+            Contributed to robotics monitoring work involving
+            telemetry collection and operational measurements,
+            including joint temperatures, current, voltage,
+            IMU data, power consumption, and operational health.
+          </li>
+
+          <li>
+            Worked with the concept of organising telemetry
+            measurements into a structured monitoring workflow
+            to support the observation and analysis of robot
+            operating conditions.
+          </li>
+
+          <li>
+            Explored how operational measurements can provide
+            a foundation for understanding changes in robot
+            behaviour and identifying conditions that may
+            require further investigation.
+          </li>
+
+          <li>
+            Investigated predictive health monitoring,
+            anomaly detection, and adaptive control as
+            potential research and future development directions.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          NVIDIA Jetson AGX Orin, Ubuntu, Ollama, Qwen 2.5 7B,
+          Qwen3-VL 8B, ROS 2 Humble, Python, edge AI,
+          local inference, multimodal AI, robotics integration,
+          and telemetry monitoring.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 3: POTHOLE DETECTION
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            3. Pothole Detection &amp; Tracking System
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/pothole-detection-yolo
+          </span>
+        </div>
+
+        <p>
+          Developed a computer-vision application for identifying
+          potholes in road imagery and video, combining object
+          detection, frame processing, and multi-object tracking
+          in a unified workflow.
+        </p>
+
+        <ul>
+
+          <li>
+            Integrated YOLO-based object detection to identify
+            pothole instances in processed road imagery and video frames.
+          </li>
+
+          <li>
+            Used OpenCV for image and video processing,
+            supporting frame extraction and integration
+            with the detection workflow.
+          </li>
+
+          <li>
+            Incorporated ByteTrack to associate detections
+            across video frames and maintain object identities
+            during tracking.
+          </li>
+
+          <li>
+            Applied confidence filtering to control which
+            detection results proceed through the processing workflow.
+          </li>
+
+          <li>
+            Combined detection and tracking into a unified
+            video-processing pipeline rather than treating
+            individual frame detections as isolated results.
+          </li>
+
+          <li>
+            Developed a Streamlit-based interface to make
+            the computer-vision workflow accessible through
+            an application interface.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Python, YOLO, OpenCV, ByteTrack, Streamlit,
+          computer vision, object detection, video processing,
+          and multi-object tracking.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 4: BLUEPRINT AI
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            4. Blueprint AI — AI-Powered Student Platform
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">Live Platform:</span>
+          <span class="url-value">
+            https://buildblueprintai.com
+          </span>
+        </div>
+
+        <p>
+          Developed an AI-powered student platform designed
+          to support academic learning, examination preparation,
+          and student opportunity discovery through integrated
+          digital workflows.
+        </p>
+
+        <ul>
+
+          <li>
+            Worked on the platform's application structure,
+            connecting user-facing academic functionality
+            with supporting application and backend workflows.
+          </li>
+
+          <li>
+            Implemented and refined learning-related workflows,
+            content experiences, and AI-enabled functionality
+            within the broader student platform.
+          </li>
+
+          <li>
+            Worked across frontend and backend integration,
+            ensuring that user interactions, application state,
+            and supporting data operations function together.
+          </li>
+
+          <li>
+            Contributed to the implementation of student-facing
+            journeys and application functionality with attention
+            to usability and consistency across the platform.
+          </li>
+
+          <li>
+            Worked through implementation, debugging, testing,
+            deployment, and refinement of application features.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Engineering Focus:</strong>
+          AI-enabled application development, JavaScript/TypeScript,
+          web application engineering, frontend-backend integration,
+          databases, application workflows, and Git.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 5: KHAYT
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            5. KHAYT — Multi-Tenant Tailoring Business Management &amp; Commerce Platform
+          </h3>
+        </div>
+
+        <p>
+          Designed and developed KHAYT as a multi-tenant SaaS-oriented
+          platform intended to digitise tailoring and fashion business
+          operations. The product brings together business administration,
+          customer management, tailoring order workflows, digital
+          storefronts, and subscription-based commercial operations
+          within a unified platform.
+        </p>
+
+        <p class="subheading">
+          Multi-Tenant and Role-Based Architecture
+        </p>
+
+        <ul>
+
+          <li>
+            Designed distinct operational environments for four
+            principal user categories: platform administrators,
+            authorised sales agents, tailoring businesses,
+            and customers.
+          </li>
+
+          <li>
+            Structured role-specific access and workflows around
+            the responsibilities of each user category, separating
+            central platform governance from business-level
+            operations and customer-facing functionality.
+          </li>
+
+          <li>
+            Considered tenant separation as a core application
+            requirement, with business-specific operational
+            information and storefront experiences organised
+            around individual tailoring businesses.
+          </li>
+
+          <li>
+            Incorporated centralised administrative oversight
+            and controlled access to platform resources,
+            supporting coordinated onboarding and governance
+            across participating businesses.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Tailoring Business Management
+        </p>
+
+        <ul>
+
+          <li>
+            Structured business-management workflows around
+            customer records, tailoring orders, measurement
+            profiles, and operational business information.
+          </li>
+
+          <li>
+            Designed measurement-profile functionality as
+            a tailoring-specific information requirement,
+            allowing business workflows to organise customer
+            measurement information alongside order records.
+          </li>
+
+          <li>
+            Connected customer and order-management requirements
+            within a business-oriented workflow intended to
+            support the management of tailoring operations.
+          </li>
+
+          <li>
+            Considered operational usability and the practical
+            needs of tailoring businesses when defining
+            platform functionality and workflow boundaries.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Digital Commerce and Customer Access
+        </p>
+
+        <ul>
+
+          <li>
+            Designed individual digital storefronts for
+            participating tailoring businesses, giving each
+            business a distinct public-facing presence.
+          </li>
+
+          <li>
+            Incorporated unique public URLs and QR-code-enabled
+            customer access to simplify the connection between
+            physical tailoring businesses and their digital
+            storefront experiences.
+          </li>
+
+          <li>
+            Established customer-facing order-tracking workflows
+            alongside business-side order administration,
+            connecting customer visibility with internal
+            business operations.
+          </li>
+
+          <li>
+            Positioned digital commerce as an integrated
+            part of the business-management platform rather
+            than an isolated storefront feature.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Platform Governance and Commercial Model
+        </p>
+
+        <ul>
+
+          <li>
+            Incorporated centralised business onboarding
+            and administrative oversight to support the
+            management of participating tailoring businesses.
+          </li>
+
+          <li>
+            Designed a subscription-based commercial model
+            based on recurring payments and agent-assisted
+            business acquisition.
+          </li>
+
+          <li>
+            Included authorised sales agents as a distinct
+            platform role to support business acquisition
+            and onboarding workflows.
+          </li>
+
+          <li>
+            Prioritised a clear commercial structure,
+            operational usability, and scalable business
+            onboarding over unnecessary feature complexity.
+          </li>
+
+        </ul>
+
+        <p class="subheading">
+          Product and Engineering Direction
+        </p>
+
+        <ul>
+
+          <li>
+            Approached KHAYT as a unified operational and
+            commerce ecosystem connecting platform governance,
+            business operations, and customer interactions.
+          </li>
+
+          <li>
+            Used a Progressive Web Application direction
+            to support an accessible web-based product
+            experience across supported devices.
+          </li>
+
+          <li>
+            Selected Supabase as part of the platform's
+            technology foundation.
+          </li>
+
+          <li>
+            Focused the product structure on clear user
+            responsibilities, business-specific experiences,
+            and a commercially coherent SaaS model.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Supabase, Progressive Web Application (PWA)
+          architecture, and modern web technologies.
+        </p>
+
+        <p>
+          <strong>Product Objective:</strong>
+          Build a scalable SaaS platform that digitises
+          fragmented tailoring workflows and connects
+          tailoring businesses with their customers through
+          a unified operational and digital commerce ecosystem.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 6: WEZO CAMPUS HUB
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            6. WEZO Campus Hub — Campus Management Platform
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/wezo-campus
+          </span>
+        </div>
+
+        <p>
+          Developed a modular campus platform intended to organise
+          academic resources, campus information, announcements,
+          and student-facing digital services through a central
+          web application.
+        </p>
+
+        <ul>
+
+          <li>
+            Structured the application around campus information
+            and student-service workflows, with separate
+            responsibilities for user-facing functionality
+            and administrative operations.
+          </li>
+
+          <li>
+            Implemented PHP and MySQL backend functionality
+            supporting application data, authentication,
+            role-based access, and administrative workflows.
+          </li>
+
+          <li>
+            Organised relational data and application operations
+            with attention to data integrity, input validation,
+            and controlled access to uploaded resources.
+          </li>
+
+          <li>
+            Worked on API-oriented service boundaries to
+            separate backend functionality from individual
+            interface interactions.
+          </li>
+
+          <li>
+            Addressed pagination, query efficiency, and
+            caching considerations within application
+            data-access workflows.
+          </li>
+
+          <li>
+            Integrated frontend functionality with backend
+            services to support a consistent user experience
+            across campus information and digital services.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          PHP, MySQL, JavaScript, HTML5, CSS3, Bootstrap,
+          REST APIs, database design, authentication,
+          and Git.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 7: SCHOLARFIX
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            7. ScholarFix — AI-Assisted Academic Document Refinement
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/ScholarFIX
+          </span>
+        </div>
+
+        <p>
+          Developed an AI-enabled document-processing application
+          focused on refining academic documents while retaining
+          their structured content and supporting a controlled
+          document-processing workflow.
+        </p>
+
+        <ul>
+
+          <li>
+            Structured the document workflow around file submission,
+            input validation, document extraction, AI-assisted
+            refinement, comparison, and export.
+          </li>
+
+          <li>
+            Separated document-handling responsibilities from
+            AI-processing functionality to maintain clearer
+            boundaries between file operations and refinement logic.
+          </li>
+
+          <li>
+            Incorporated document-processing steps that allow
+            submitted content to be prepared for refinement
+            and subsequently returned through an export workflow.
+          </li>
+
+          <li>
+            Considered preservation of document structure
+            as an important requirement when processing
+            academic files.
+          </li>
+
+          <li>
+            Addressed secure file-upload handling, temporary
+            storage, input validation, and API-key protection
+            within the application workflow.
+          </li>
+
+          <li>
+            Connected document-processing functionality
+            with the application interface to support
+            submission, review, comparison, and output.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Python, JavaScript, AI APIs, DOCX/PDF processing,
+          document parsing, validation, temporary storage,
+          and application security.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 8: MONEXIA
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            8. Monexia — Android Personal Finance Tracker
+          </h3>
+        </div>
+
+        <p>
+          Developed a Kotlin-based Android finance application
+          focused on personal financial record management,
+          transaction organisation, and financial insight
+          through local data persistence and application-level
+          presentation.
+        </p>
+
+        <ul>
+
+          <li>
+            Structured the application around financial
+            information such as account balances, income,
+            expenses, transaction categories, and financial insights.
+          </li>
+
+          <li>
+            Implemented local data persistence using Room
+            and SQLite, with structured entities and
+            DAO-based access to application records.
+          </li>
+
+          <li>
+            Separated data access and application responsibilities
+            to support clearer interaction between stored
+            financial information and the user interface.
+          </li>
+
+          <li>
+            Integrated MPAndroidChart to present financial
+            information through graphical visualisations.
+          </li>
+
+          <li>
+            Used Kotlin Coroutines to support asynchronous
+            application operations.
+          </li>
+
+          <li>
+            Incorporated currency-handling abstractions
+            into the application's financial workflows.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Kotlin, Android, Room, SQLite, Coroutines,
+          MPAndroidChart, and application architecture.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 9: AY GLOBE TA'ALIM NEXA
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            9. Ayglobe Ta’alim Nexa — Educational Resources &amp; Opportunities Platform
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/AyglobeTa-allimNexa
+          </span>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">Live Platform:</span>
+          <span class="url-value">
+            https://wchhub.infinityfreeapp.com/WCH/?i=1
+          </span>
+        </div>
+
+        <p>
+          Developed an educational resource and opportunities
+          platform using PHP and MySQL, bringing together
+          learning resources, user participation, document
+          management, and administrative functionality.
+        </p>
+
+        <ul>
+
+          <li>
+            Implemented backend functionality using PHP
+            and MySQL to support application data and
+            user-facing platform workflows.
+          </li>
+
+          <li>
+            Developed authentication and session-management
+            functionality to support controlled access
+            to application resources.
+          </li>
+
+          <li>
+            Incorporated role-based application responsibilities
+            and administrative capabilities for managing
+            users and platform activity.
+          </li>
+
+          <li>
+            Implemented document upload and download workflows
+            alongside user feedback and rating functionality.
+          </li>
+
+          <li>
+            Developed administrative features for moderation,
+            dashboard management, user administration,
+            and activity statistics.
+          </li>
+
+          <li>
+            Built responsive interfaces using Bootstrap,
+            JavaScript, and related frontend technologies.
+          </li>
+
+          <li>
+            Integrated frontend operations with backend
+            application logic and relational database records.
+          </li>
+
+          <li>
+            Worked on deployment and application configuration
+            for the hosted platform.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          PHP, MySQL, JavaScript, HTML5, CSS3, Bootstrap 5,
+          jQuery, authentication, session management,
+          database integration, file handling, and deployment.
+        </p>
+
+      </div>
+
+      <!-- ===================================================
+           PROJECT 10: HOSPITAL MANAGEMENT SYSTEM
+           =================================================== -->
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>
+            10. Hospital Management System
+          </h3>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">GitHub Repository:</span>
+          <span class="url-value">
+            https://github.com/Ayman-muhammad/Hospital-Management-System
+          </span>
+        </div>
+
+        <div class="url-block">
+          <span class="url-label">Live Application:</span>
+          <span class="url-value">
+            https://kishan0725.000webhostapp.com
+          </span>
+        </div>
+
+        <p>
+          Developed a multi-role hospital management application
+          supporting patient, doctor, and administrator workflows.
+          The system organises appointment operations, user access,
+          relational records, and billing-related functionality
+          within a central application.
+        </p>
+
+        <ul>
+
+          <li>
+            Structured the application around distinct
+            patient, doctor, and administrator responsibilities,
+            with role-specific interfaces and access requirements.
+          </li>
+
+          <li>
+            Implemented authentication and role-based
+            access control to govern access to application
+            functionality.
+          </li>
+
+          <li>
+            Developed appointment workflows covering
+            booking, approval, cancellation, and tracking.
+          </li>
+
+          <li>
+            Structured relational database relationships
+            using foreign keys to maintain connections
+            between relevant application records.
+          </li>
+
+          <li>
+            Implemented billing and invoice-generation
+            workflows, including PDF invoice output.
+          </li>
+
+          <li>
+            Addressed billing duplication issues within
+            the application's billing workflow.
+          </li>
+
+          <li>
+            Built role-specific dashboards and connected
+            application interfaces with backend business logic
+            and database operations.
+          </li>
+
+        </ul>
+
+        <p class="tech">
+          <strong>Technology:</strong>
+          Django, Python, PHP, MySQL, JavaScript, Bootstrap,
+          relational databases, RBAC, appointment workflows,
+          and TCPDF.
+        </p>
+
+      </div>
+
+    </section>
+
+    <!-- =====================================================
+         PROFESSIONAL EXPERIENCE
+         ===================================================== -->
+
+    <section>
+
+      <h2>Professional Experience</h2>
+
+      <div class="entry">
+
+        <div class="entry-heading">
+          <h3>Independent Software Developer</h3>
+          <span class="date">2025 – Present</span>
+        </div>
+
+        <p class="muted">
+          Kenya
+        </p>
+
+        <ul>
+
+          <li>
+            Design, develop, test, debug, deploy, and maintain
+            software applications across backend, full-stack,
+            Android, and AI-enabled application domains.
+          </li>
+
+          <li>
+            Translate functional requirements into application
+            structures, data models, service responsibilities,
+            and operational workflows.
+          </li>
+
+          <li>
+            Design and implement backend services, database-driven
+            applications, and API boundaries with attention to
+            input validation, authentication, authorisation,
+            and data reliability.
+          </li>
+
+          <li>
+            Work across the software development lifecycle,
+            including requirements analysis, system design,
+            implementation, integration, testing, debugging,
+            documentation, deployment, and iterative refinement.
+          </li>
+
+          <li>
+            Apply modular design and separation of concerns
+            to maintain clear application responsibilities
+            and reduce unnecessary coupling between components.
+          </li>
+
+          <li>
+            Diagnose and resolve issues involving application
+            logic, database operations, authentication,
+            dependencies, API integration, and deployment configuration.
+          </li>
+
+          <li>
+            Use Git and GitHub for source control, version
+            management, collaborative development workflows,
+            and project documentation.
+          </li>
+
+          <li>
+            Develop AI-enabled document-processing workflows,
+            computer-vision pipelines, embedding-based retrieval
+            systems, and local LLM infrastructure.
+          </li>
+
+          <li>
+            Apply automated testing and static analysis to
+            validate application behaviour, identify defects,
+            and maintain implementation quality.
+          </li>
+
+        </ul>
+
+      </div>
+
+    </section>
+
+    <!-- =====================================================
+         ENGINEERING CAPABILITIES
+         ===================================================== -->
+
+    <section>
+
+      <h2>Engineering Capabilities</h2>
+
+      <ul class="compact-list">
+
+        <li>
+          <strong>AI Infrastructure:</strong>
+          RAG pipelines, embedding workflows, vector databases,
+          local LLM inference, document ingestion,
+          and model integration.
+        </li>
+
+        <li>
+          <strong>Multimodal AI:</strong>
+          Vision-language model integration, computer vision,
+          object detection, image processing,
+          and video-based processing.
+        </li>
+
+        <li>
+          <strong>Robotics and Edge Computing:</strong>
+          Edge AI integration, ROS 2 workflows,
+          local inference, telemetry, and operational monitoring.
+        </li>
+
+        <li>
+          <strong>Backend Architecture:</strong>
+          API design, service boundaries, middleware,
+          authentication, authorisation, data modelling,
+          and application integration.
+        </li>
+
+        <li>
+          <strong>Data Systems:</strong>
+          Relational and vector databases, persistence
+          abstractions, metadata management, semantic retrieval,
+          and data processing.
+        </li>
+
+        <li>
+          <strong>Application Engineering:</strong>
+          Full-stack development, Android development,
+          user workflows, business logic,
+          and frontend-backend integration.
+        </li>
+
+        <li>
+          <strong>Software Quality:</strong>
+          Automated testing, debugging, structured logging,
+          request correlation, validation,
+          and maintainable code.
+        </li>
+
+        <li>
+          <strong>Technical Problem Solving:</strong>
+          System decomposition, architectural reasoning,
+          integration troubleshooting,
+          and iterative implementation.
+        </li>
+
+      </ul>
+
+    </section>
+
+    <!-- =====================================================
+         LANGUAGES
+         ===================================================== -->
+
+    <section>
+
+      <h2>Languages</h2>
+
+      <p>
+        <strong>English:</strong>
+        Professional proficiency
+        &nbsp; | &nbsp;
+        <strong>Swahili:</strong>
+        Professional proficiency
+      </p>
+
+    </section>
+
+    <!-- =====================================================
+         PROFESSIONAL INTERESTS
+         ===================================================== -->
+
+    <section>
+
+      <h2>Professional Interests</h2>
+
+      <p>
+        Artificial Intelligence, Machine Learning,
+        AI Infrastructure, LLM Systems, Vision-Language Models,
+        Retrieval-Augmented Generation, Backend Engineering,
+        Software Architecture, Distributed Systems,
+        Computer Vision, Robotics, Data Engineering,
+        Cybersecurity, and Linux Systems.
+      </p>
+
+    </section>
+
+    <!-- =====================================================
+         AVAILABILITY
+         ===================================================== -->
+
+    <section>
+
+      <h2>Availability</h2>
+
+      <p class="availability">
+        AI and Machine Learning Engineering Internships,
+        AI Infrastructure Opportunities, Software Engineering
+        Internships, Industrial Attachments, Backend Engineering
+        Roles, and Full-Stack Software Development Opportunities.
+      </p>
+
+    </section>
+
+  </main>
+
+</body>
+</html>
