@@ -1,4 +1,3 @@
-
 """Operational exception translation tests for the Qdrant adapter."""
 
 import sqlite3
@@ -188,3 +187,105 @@ def test_invalid_search_vector_is_not_translated(
         store.search((1.0, 0.0))
 
     assert original_error.__cause__ is None
+
+
+def test_health_check_succeeds_when_collection_exists(store):
+    """An existing configured collection passes the dependency check."""
+
+    assert store.health_check() is None
+
+
+def test_health_check_translates_missing_collection(store, client):
+    """A genuinely missing local collection becomes an operational error."""
+
+    client.delete_collection(collection_name=COLLECTION_NAME)
+
+    with pytest.raises(
+        VectorStoreError,
+        match="Configured Qdrant collection is unavailable",
+    ) as exc_info:
+        store.health_check()
+
+    assert isinstance(exc_info.value, PlugRAGOperationalError)
+    assert isinstance(exc_info.value.__cause__, ValueError)
+    assert str(exc_info.value.__cause__) == (
+        f"Collection {COLLECTION_NAME} not found"
+    )
+
+
+def test_health_check_translates_qdrant_api_failure(
+    store,
+    client,
+    monkeypatch,
+):
+    original_error = ApiException("simulated health-check API failure")
+
+    def fail_get_collection(*args, **kwargs):
+        raise original_error
+
+    monkeypatch.setattr(client, "get_collection", fail_get_collection)
+
+    with pytest.raises(VectorStoreError) as exc_info:
+        store.health_check()
+
+    assert exc_info.value.__cause__ is original_error
+
+
+def test_health_check_translates_local_sqlite_failure(
+    store,
+    client,
+    monkeypatch,
+):
+    original_error = sqlite3.OperationalError(
+        "simulated health-check persistence failure"
+    )
+
+    def fail_get_collection(*args, **kwargs):
+        raise original_error
+
+    monkeypatch.setattr(client, "get_collection", fail_get_collection)
+
+    with pytest.raises(VectorStoreError) as exc_info:
+        store.health_check()
+
+    assert exc_info.value.__cause__ is original_error
+
+
+def test_health_check_does_not_translate_unexpected_runtime_error(
+    store,
+    client,
+    monkeypatch,
+):
+    original_error = RuntimeError(
+        "unexpected health-check implementation failure"
+    )
+
+    def fail_get_collection(*args, **kwargs):
+        raise original_error
+
+    monkeypatch.setattr(client, "get_collection", fail_get_collection)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        store.health_check()
+
+    assert exc_info.value is original_error
+    assert exc_info.value.__cause__ is None
+
+
+def test_health_check_does_not_translate_unrelated_value_error(
+    store,
+    client,
+    monkeypatch,
+):
+    original_error = ValueError("invalid collection response")
+
+    def fail_get_collection(*args, **kwargs):
+        raise original_error
+
+    monkeypatch.setattr(client, "get_collection", fail_get_collection)
+
+    with pytest.raises(ValueError) as exc_info:
+        store.health_check()
+
+    assert exc_info.value is original_error
+    assert exc_info.value.__cause__ is None

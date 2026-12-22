@@ -1,9 +1,10 @@
-"""HTTP routes for the PlugRAG API.
+"""
+HTTP routes for the PlugRAG API.
 
 This module implements the HTTP boundary only.
 
 Responsibilities:
-    - Define the health endpoint.
+    - Report process liveness and application readiness.
     - Validate incoming RAG query requests.
     - Translate HTTP requests into application requests.
     - Resolve application services and deployment defaults through
@@ -17,7 +18,8 @@ open vector databases, or read provider-specific configuration.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, status
+from fastapi.responses import JSONResponse
 
 from plugrag.api.dependencies import (
     get_default_retrieval_limit,
@@ -48,14 +50,51 @@ _retrieval_limit_dependency = Depends(get_default_retrieval_limit)
 def health_check() -> dict[str, str]:
     """Report whether the HTTP application process is responding.
 
-    This endpoint intentionally does not claim that downstream
-    infrastructure dependencies are ready.
+    This endpoint intentionally does not claim that application
+    initialization or downstream infrastructure dependencies are ready.
     """
 
     return {
         "status": "healthy",
         "service": "plugrag-api",
     }
+
+
+@router.get(
+    "/ready",
+    status_code=status.HTTP_200_OK,
+    responses={
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "description": "Application startup has not completed or shutdown is in progress."
+        }
+    },
+    tags=["health"],
+    summary="Check application readiness",
+)
+def readiness_check(request: Request) -> JSONResponse:
+    """Report whether application startup completed successfully.
+
+    Readiness is determined exclusively by the lifecycle state published
+    by the application factory.
+
+    This endpoint deliberately performs no network calls, model
+    operations, database queries, or provider-specific checks. External
+    dependency availability is reported separately from application
+    readiness.
+
+    An application created without entering its lifespan is considered
+    not ready.
+    """
+
+    is_ready = getattr(request.app.state, "is_ready", False) is True
+
+    return JSONResponse(
+        status_code=status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={
+            "status": "ready" if is_ready else "not_ready",
+            "service": "plugrag-api",
+        },
+    )
 
 
 @router.post(

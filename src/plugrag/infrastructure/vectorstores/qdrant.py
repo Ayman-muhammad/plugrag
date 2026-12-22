@@ -1,4 +1,3 @@
-
 """
 Qdrant vector storage adapter.
 
@@ -13,6 +12,7 @@ Capabilities:
     - Exact-match payload filtering.
     - Inclusive minimum similarity score filtering.
     - Batch upserts after complete input validation.
+    - Read-only collection availability checks.
     - Explicit resource ownership and lifecycle management.
 
 Architectural boundaries:
@@ -249,6 +249,51 @@ class QdrantVectorStore(VectorStore):
                     f"collection uses {stored_model!r}, "
                     f"but adapter was configured for {self._model_name!r}."
                 )
+
+    def health_check(self) -> None:
+        """Verify that the configured Qdrant collection is accessible.
+
+        This is a lightweight, read-only dependency check.
+
+        The method deliberately:
+            - Inspects only the configured collection.
+            - Does not count or retrieve stored points.
+            - Does not write test data.
+            - Does not modify collection configuration.
+            - Reuses _OperationalQdrantClient for API and SQLite failures.
+            - Translates only the known local missing-collection ValueError.
+
+        Returns:
+            None when the collection is accessible.
+
+        Raises:
+            VectorStoreError:
+                When Qdrant reports a recognized API or local SQLite
+                operational failure, or when the configured collection
+                does not exist.
+
+        Unexpected exceptions and unrelated ValueError instances are
+        intentionally allowed to propagate.
+        """
+
+        try:
+            self._client.get_collection(
+                collection_name=self._collection_name,
+            )
+        except ValueError as exc:
+            # The local Qdrant client reports a missing collection using this
+            # exact ValueError message. Do not catch every ValueError: other
+            # validation and programming errors must remain visible.
+            expected_error = (
+                f"Collection {self._collection_name} not found"
+            )
+
+            if str(exc) != expected_error:
+                raise
+
+            raise VectorStoreError(
+                "Configured Qdrant collection is unavailable."
+            ) from exc
 
     @staticmethod
     def _point_id(chunk_id: str) -> str:

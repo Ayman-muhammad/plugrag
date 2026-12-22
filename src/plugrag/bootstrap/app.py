@@ -6,6 +6,11 @@ The bootstrap layer owns application composition and resource lifecycle.
 Infrastructure construction is deferred until application startup.
 Importing this module must not eagerly load embedding models, tokenizer
 libraries, or other heavyweight infrastructure dependencies.
+
+Application readiness is published only after successful container
+construction and dependency publication. It is revoked before shutdown
+begins, allowing orchestration systems to stop routing traffic before
+application resources are released.
 """
 
 from __future__ import annotations
@@ -50,23 +55,45 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        """Construct, publish, and release application-scoped resources."""
+        """
+        Construct, publish, and release application-scoped resources.
+
+        Readiness remains false until the complete application container
+        has been constructed and all required application dependencies
+        have been published to application state.
+
+        If container construction fails, readiness remains false and
+        startup fails normally. No partially initialized application is
+        advertised as ready.
+        """
+
+        # Establish the fail-closed state before doing startup work.
+        app.state.is_ready = False
 
         container = build_container(resolved_settings)
 
         try:
+            # Publish the complete application dependency set first.
             app.state.container = container
-            app.state.rag_orchestration_service = (
-                container.rag_orchestration_service
-            )
+            app.state.rag_orchestration_service = container.rag_orchestration_service
             app.state.retrieval_top_k = container.retrieval_top_k
+
+            # Readiness is the final publication step. It must never
+            # precede successful construction and dependency publication.
+            app.state.is_ready = True
 
             yield
 
         finally:
+            # Revoke readiness before releasing any application resource.
+            # This prevents new traffic from being routed to an application
+            # that is in the process of shutting down.
+            app.state.is_ready = False
+
             try:
                 container.close()
             finally:
+                # Remove lifecycle-owned references even if close() fails.
                 for attribute_name in (
                     "container",
                     "rag_orchestration_service",
