@@ -1,4 +1,3 @@
-
 """Sentence Transformers embedding provider adapter."""
 
 from typing import Any
@@ -15,7 +14,10 @@ class SentenceTransformerEmbedder:
     Generate text embeddings using a Sentence Transformers model.
 
     Default model: BAAI/bge-small-en-v1.5
-    Output dimensions: 384
+    Expected output dimensions: 384
+
+    The actual output dimension is obtained from the loaded model's
+    metadata. It is never inferred by generating a sample embedding.
 
     Recognized PyTorch accelerator failures are translated into
     EmbeddingProviderError so application services can handle provider
@@ -54,6 +56,43 @@ class SentenceTransformerEmbedder:
             )
         else:
             self._model = SentenceTransformer(model_name)
+
+    @property
+    def embedding_dimension(self) -> int:
+        """Return the actual output dimension reported by the model.
+
+        Raises:
+            TypeError: If the model does not expose the required
+                dimension metadata method.
+            ValueError: If the model reports an invalid dimension.
+        """
+        dimension_getter = getattr(
+            self._model,
+            "get_sentence_embedding_dimension",
+            None,
+        )
+
+        if not callable(dimension_getter):
+            raise TypeError(
+                "The embedding model does not expose "
+                "sentence embedding dimension metadata."
+            )
+
+        dimension = dimension_getter()
+
+        # bool is an int subclass, so reject it explicitly.
+        if (
+            isinstance(dimension, bool)
+            or not isinstance(dimension, int)
+            or dimension <= 0
+        ):
+            raise ValueError(
+                "The embedding model reported an invalid embedding "
+                "dimension."
+            )
+
+        return dimension
+
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         """Convert input texts into numerical embedding vectors.
@@ -97,6 +136,12 @@ class SentenceTransformerEmbedder:
         if not np.isfinite(vectors).all():
             raise ValueError(
                 "Embedding model returned non-finite values."
+            )
+
+        if vectors.shape[1] != self.embedding_dimension:
+            raise ValueError(
+                "Embedding model output dimension does not match "
+                "its reported dimension metadata."
             )
 
         return vectors.tolist()

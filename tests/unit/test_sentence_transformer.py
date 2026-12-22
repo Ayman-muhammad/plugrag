@@ -1,4 +1,3 @@
-
 """Tests for the Sentence Transformers embedding adapter."""
 
 import numpy as np
@@ -24,6 +23,7 @@ class FakeEmbeddingModel:
         normalize_embeddings=False,
         show_progress_bar=False,
     ):
+        """Return deterministic embedding vectors."""
         return np.array(
             [
                 [0.1, 0.2, 0.3],
@@ -32,11 +32,14 @@ class FakeEmbeddingModel:
             dtype=np.float32,
         )[: len(texts)]
 
+    def get_sentence_embedding_dimension(self):
+        """Expose the same dimension metadata as SentenceTransformer."""
+        return 3
+
 
 def test_embed_returns_one_vector_per_text():
-    embedder = SentenceTransformerEmbedder(
-        model=FakeEmbeddingModel()
-    )
+    """Verify one embedding vector is returned for each input."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
 
     result = embedder.embed(["First sentence", "Second sentence"])
 
@@ -44,9 +47,8 @@ def test_embed_returns_one_vector_per_text():
 
 
 def test_embedding_vectors_have_expected_dimensions():
-    embedder = SentenceTransformerEmbedder(
-        model=FakeEmbeddingModel()
-    )
+    """Verify vectors have the expected number of dimensions."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
 
     result = embedder.embed(["First sentence", "Second sentence"])
 
@@ -55,37 +57,54 @@ def test_embedding_vectors_have_expected_dimensions():
 
 
 def test_embedding_values_are_floats():
-    embedder = SentenceTransformerEmbedder(
-        model=FakeEmbeddingModel()
-    )
+    """Verify returned embedding values are Python floats."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
 
     result = embedder.embed(["First sentence"])
 
     assert all(isinstance(value, float) for value in result[0])
 
 
+def test_embedding_dimension_comes_from_model_metadata():
+    """Verify dimension is obtained from the underlying model."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
+
+    assert embedder.embedding_dimension == 3
+
+
+def test_embedding_dimension_is_read_only():
+    """Verify callers cannot overwrite the dimension property."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
+
+    with pytest.raises(AttributeError):
+        embedder.embedding_dimension = 768
+
+
 def test_empty_input_raises_value_error():
-    embedder = SentenceTransformerEmbedder(
-        model=FakeEmbeddingModel()
-    )
+    """Reject an empty collection of input texts."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
 
     with pytest.raises(ValueError):
         embedder.embed([])
 
 
 def test_blank_text_raises_value_error():
-    embedder = SentenceTransformerEmbedder(
-        model=FakeEmbeddingModel()
-    )
+    """Reject blank input text."""
+    embedder = SentenceTransformerEmbedder(model=FakeEmbeddingModel())
 
     with pytest.raises(ValueError):
         embedder.embed(["   "])
 
 
 def test_invalid_output_shape_raises_value_error():
+    """Reject model output that does not contain a vector per input."""
+
     class InvalidModel:
         def encode(self, *args, **kwargs):
             return np.array([0.1, 0.2, 0.3])
+
+        def get_sentence_embedding_dimension(self):
+            return 3
 
     embedder = SentenceTransformerEmbedder(model=InvalidModel())
 
@@ -104,9 +123,14 @@ def test_invalid_output_shape_raises_value_error():
 def test_recognized_torch_failures_become_embedding_provider_errors(
     operational_exception,
 ):
+    """Translate recognized accelerator failures into domain errors."""
+
     class FailingModel:
         def encode(self, *args, **kwargs):
             raise operational_exception
+
+        def get_sentence_embedding_dimension(self):
+            return 3
 
     embedder = SentenceTransformerEmbedder(model=FailingModel())
 
@@ -121,11 +145,15 @@ def test_recognized_torch_failures_become_embedding_provider_errors(
 
 
 def test_unrecognized_runtime_error_is_not_translated():
+    """Preserve unexpected model implementation failures."""
     original_error = RuntimeError("unexpected model implementation failure")
 
     class FailingModel:
         def encode(self, *args, **kwargs):
             raise original_error
+
+        def get_sentence_embedding_dimension(self):
+            return 3
 
     embedder = SentenceTransformerEmbedder(model=FailingModel())
 
@@ -137,9 +165,14 @@ def test_unrecognized_runtime_error_is_not_translated():
 
 
 def test_invalid_model_output_is_not_translated():
+    """Do not disguise malformed output as provider unavailability."""
+
     class InvalidModel:
         def encode(self, *args, **kwargs):
             return np.array([0.1, 0.2, 0.3])
+
+        def get_sentence_embedding_dimension(self):
+            return 3
 
     embedder = SentenceTransformerEmbedder(model=InvalidModel())
 
@@ -147,3 +180,54 @@ def test_invalid_model_output_is_not_translated():
         embedder.embed(["First sentence"])
 
     assert not isinstance(exc_info.value, EmbeddingProviderError)
+
+
+def test_missing_dimension_metadata_raises_type_error():
+    """Reject models that do not implement dimension metadata."""
+
+    class ModelWithoutDimensionMetadata:
+        def encode(self, *args, **kwargs):
+            return np.array([[0.1, 0.2, 0.3]], dtype=np.float32)
+
+    embedder = SentenceTransformerEmbedder(
+        model=ModelWithoutDimensionMetadata()
+    )
+
+    with pytest.raises(TypeError, match="does not expose"):
+        _ = embedder.embedding_dimension
+
+
+@pytest.mark.parametrize(
+    "dimension",
+    [None, 0, -1, True, 3.5, "3"],
+)
+def test_invalid_dimension_metadata_raises_value_error(dimension):
+    """Reject invalid dimensions reported by the underlying model."""
+
+    class InvalidDimensionModel:
+        def encode(self, *args, **kwargs):
+            return np.array([[0.1, 0.2, 0.3]], dtype=np.float32)
+
+        def get_sentence_embedding_dimension(self):
+            return dimension
+
+    embedder = SentenceTransformerEmbedder(model=InvalidDimensionModel())
+
+    with pytest.raises(ValueError, match="invalid embedding dimension"):
+        _ = embedder.embedding_dimension
+
+
+def test_output_dimension_must_match_model_metadata():
+    """Reject vectors inconsistent with the model's dimension metadata."""
+
+    class MismatchedModel:
+        def encode(self, *args, **kwargs):
+            return np.array([[0.1, 0.2, 0.3, 0.4]], dtype=np.float32)
+
+        def get_sentence_embedding_dimension(self):
+            return 3
+
+    embedder = SentenceTransformerEmbedder(model=MismatchedModel())
+
+    with pytest.raises(ValueError, match="output dimension"):
+        embedder.embed(["First sentence"])
