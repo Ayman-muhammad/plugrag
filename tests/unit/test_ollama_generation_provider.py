@@ -106,6 +106,50 @@ def make_provider(
     return provider, opener
 
 
+def make_health_provider(
+    response_payload: dict[str, object] | None = None,
+    *,
+    response_body: bytes | None = None,
+    status: int = 200,
+    error: Exception | None = None,
+    timeout_seconds: float = 45.0,
+) -> tuple[OllamaGenerationProvider, RecordingOpener]:
+    """Build a provider with a configurable Ollama model inventory."""
+    if response_body is None:
+        payload = (
+            response_payload
+            if response_payload is not None
+            else {
+                "models": [
+                    {
+                        "name": "qwen2.5:0.5b",
+                        "model": "qwen2.5:0.5b",
+                    }
+                ]
+            }
+        )
+        response_body = json.dumps(payload).encode("utf-8")
+
+    response = FakeHTTPResponse(response_body, status=status)
+    opener = RecordingOpener(response=response, error=error)
+
+    provider = OllamaGenerationProvider(
+        config=OllamaConfig(
+            base_url="http://localhost:11434/",
+            model_name="qwen2.5:0.5b",
+            timeout_seconds=timeout_seconds,
+        ),
+        opener=opener,
+    )
+
+    return provider, opener
+
+
+# ---------------------------------------------------------------------------
+# Generation tests
+# ---------------------------------------------------------------------------
+
+
 def test_generate_maps_request_to_ollama_payload() -> None:
     provider, opener = make_provider()
 
@@ -120,7 +164,6 @@ def test_generate_maps_request_to_ollama_payload() -> None:
     response = provider.generate(request)
 
     assert response.text == "Generated answer."
-
     assert len(opener.calls) == 1
 
     http_request, timeout = opener.calls[0]
@@ -406,3 +449,169 @@ def test_generate_does_not_retry_failed_requests() -> None:
         provider.generate(GenerationRequest(prompt="Hello"))
 
     assert len(opener.calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# Health-check tests
+# ---------------------------------------------------------------------------
+
+
+def test_health_check_uses_read_only_tags_endpoint() -> None:
+    provider, opener = make_health_provider()
+
+    assert provider.health_check() is True
+
+    assert len(opener.calls) == 1
+
+    request, timeout = opener.calls[0]
+
+    assert request.full_url == "http://localhost:11434/api/tags"
+    assert request.get_method() == "GET"
+    assert request.data is None
+    assert timeout == 2.0
+
+
+def test_health_check_finds_configured_model_by_name() -> None:
+    provider, _ = make_health_provider(
+        {
+            "models": [
+                {"name": "another-model:latest"},
+                {"name": "qwen2.5:0.5b"},
+            ]
+        }
+    )
+
+    assert provider.health_check() is True
+
+
+def test_health_check_finds_configured_model_by_model_field() -> None:
+    provider, _ = make_health_provider(
+        {
+            "models": [
+                {"model": "qwen2.5:0.5b"},
+            ]
+        }
+    )
+
+    assert provider.health_check() is True
+
+
+def test_health_check_returns_false_when_model_is_unavailable() -> None:
+    provider, _ = make_health_provider(
+        {
+            "models": [
+                {"name": "llama3:latest"},
+            ]
+        }
+    )
+
+    assert provider.health_check() is False
+
+
+def test_health_check_uses_exact_model_identifier_matching() -> None:
+    provider, _ = make_health_provider(
+        {
+            "models": [
+                {"name": "qwen2.5:7b"},
+            ]
+        }
+    )
+
+    assert provider.health_check() is False
+
+
+def test_health_check_accepts_empty_model_inventory() -> None:
+    provider, _ = make_health_provider({"models": []})
+
+    assert provider.health_check() is False
+
+
+def test_health_check_closes_http_response() -> None:
+    provider, opener = make_health_provider()
+
+    provider.health_check()
+
+    assert opener.response is not None
+    assert opener.response.closed is True
+
+
+def test_health_check_maps_http_error() -> None:
+    http_error = HTTPError(
+        url="http://localhost:11434/api/tags",
+        code=503,
+        msg="Service unavailable",
+        hdrs=None,
+        fp=None,
+    )
+    provider, opener = make_health_provider(error=http_error)
+
+    with pytest.raises(OllamaHTTPError) as captured:
+        provider.health_check()
+
+    assert captured.value.status_code == 503
+    assert len(opener.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        URLError("Connection refused"),
+        TimeoutError("Request timed out"),
+        OSError("Network unavailable"),
+    ],
+)
+def test_health_check_maps_connection_failures(
+    error: Exception,
+) -> None:
+    provider, opener = make_health_provider(error=error)
+
+    with pytest.raises(OllamaConnectionError):
+        provider.health_check()
+
+    assert len(opener.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "response_body",
+    [
+        b"",
+        b"not-json",
+        b"\xff\xfe",
+        b"[]",
+        b"null",
+        b'"a JSON string"',
+        b"{}",
+        b'{"models": null}',
+        b'{"models": {}}',
+        b'{"models": ["qwen2.5:0.5b"]}',
+        b'{"models": [{}]}',
+        b'{"models": [{"name": ""}]}',
+        b'{"models": [{"name": 123}]}',
+    ],
+)
+def test_health_check_rejects_invalid_model_inventory(
+    response_body: bytes,
+) -> None:
+    provider, _ = make_health_provider(response_body=response_body)
+
+    with pytest.raises(OllamaResponseError):
+        provider.health_check()
+
+
+def test_health_check_rejects_non_success_response_status() -> None:
+    provider, opener = make_health_provider(status=502)
+
+    with pytest.raises(OllamaHTTPError) as captured:
+        provider.health_check()
+
+    assert captured.value.status_code == 502
+    assert opener.response is not None
+    assert opener.response.closed is True
+
+
+def test_health_check_does_not_use_generation_timeout() -> None:
+    provider, opener = make_health_provider(timeout_seconds=120.0)
+
+    provider.health_check()
+
+    assert opener.calls[0][1] == 2.0

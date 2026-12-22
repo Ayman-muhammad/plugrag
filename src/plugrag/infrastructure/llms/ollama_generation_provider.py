@@ -5,6 +5,9 @@ This adapter translates PlugRAG generation requests into Ollama's
 non-streaming ``/api/generate`` HTTP API and normalizes the response
 into domain-owned models.
 
+It also provides a lightweight, read-only health check against
+Ollama's ``/api/tags`` endpoint.
+
 Architectural boundaries:
     - Domain models remain provider-independent.
     - Ollama configuration and HTTP transport remain in infrastructure.
@@ -37,6 +40,10 @@ from plugrag.infrastructure.llms.ollama_errors import (
     OllamaHTTPError,
     OllamaResponseError,
 )
+
+# Health checks must remain fast even when generation requests have
+# deliberately long inference timeouts.
+_HEALTH_CHECK_TIMEOUT_SECONDS = 2.0
 
 
 class _HTTPResponse(Protocol):
@@ -114,6 +121,42 @@ class OllamaGenerationProvider(GenerationProvider):
 
         self._config = config
         self._opener = opener if opener is not None else urlopen
+
+    def health_check(self) -> bool:
+        """
+        Check whether Ollama is reachable and the configured model exists.
+
+        This operation is read-only. It queries ``/api/tags`` and never
+        triggers model loading or text generation.
+
+        Returns:
+            True:
+                The server responded successfully and the exact configured
+                model identifier was found.
+            False:
+                The server responded successfully, but the configured
+                model was not present in its model inventory.
+
+        Raises:
+            OllamaConnectionError:
+                If the server cannot be reached or the request times out.
+            OllamaHTTPError:
+                If the server returns an unsuccessful HTTP status.
+            OllamaResponseError:
+                If the response is not valid JSON or violates the expected
+                model-inventory response structure.
+        """
+        http_request = Request(
+            url=f"{self._config.base_url}/api/tags",
+            method="GET",
+        )
+
+        response_body = self._execute_request(
+            http_request,
+            _HEALTH_CHECK_TIMEOUT_SECONDS,
+        )
+
+        return self._parse_health_response(response_body)
 
     def generate(self, request: GenerationRequest) -> GenerationResponse:
         """
@@ -250,6 +293,74 @@ class OllamaGenerationProvider(GenerationProvider):
             raise OllamaResponseError("Ollama returned an empty response body.")
 
         return body
+
+    def _parse_health_response(self, response_body: bytes) -> bool:
+        """
+        Validate the Ollama model inventory and locate the configured model.
+
+        Ollama model entries commonly expose both ``name`` and ``model``.
+        Either field may identify the configured model. Comparison is
+        deliberately exact to avoid reporting a different model tag as
+        available.
+        """
+        try:
+            decoded_body = response_body.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise OllamaResponseError(
+                "Ollama returned a model inventory that was not valid UTF-8."
+            ) from exc
+
+        try:
+            payload = json.loads(decoded_body)
+        except json.JSONDecodeError as exc:
+            raise OllamaResponseError(
+                "Ollama returned malformed model inventory JSON."
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise OllamaResponseError(
+                "Ollama model inventory must be a JSON object."
+            )
+
+        models = payload.get("models")
+
+        if not isinstance(models, list):
+            raise OllamaResponseError(
+                "Ollama model inventory must contain a models list."
+            )
+
+        for model_entry in models:
+            if not isinstance(model_entry, dict):
+                raise OllamaResponseError(
+                    "Ollama model inventory contains an invalid model entry."
+                )
+
+            identifiers: list[str] = []
+
+            for field_name in ("name", "model"):
+                value = model_entry.get(field_name)
+
+                if value is None:
+                    continue
+
+                if not isinstance(value, str) or not value.strip():
+                    raise OllamaResponseError(
+                        "Ollama model inventory contains an invalid "
+                        f"'{field_name}' identifier."
+                    )
+
+                identifiers.append(value)
+
+            if not identifiers:
+                raise OllamaResponseError(
+                    "Ollama model inventory contains an entry without "
+                    "a valid model identifier."
+                )
+
+            if self._config.model_name in identifiers:
+                return True
+
+        return False
 
     def _parse_response(self, response_body: bytes) -> GenerationResponse:
         """Decode and validate an Ollama response into domain models."""

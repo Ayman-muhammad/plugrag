@@ -1,8 +1,9 @@
 """Unit tests for PlugRAG's production dependency composition root.
 
 These tests verify dependency wiring, configuration compatibility,
-startup rollback, and resource lifecycle without loading real models,
-contacting external providers, or creating persistent storage.
+dependency-diagnostics composition, startup rollback, and resource
+lifecycle without loading real models, contacting external providers,
+or creating persistent storage.
 """
 
 from __future__ import annotations
@@ -17,6 +18,10 @@ from plugrag.bootstrap.container import (
     build_container,
 )
 from plugrag.bootstrap.default_prompts import GROUNDED_QA_PROMPT
+from plugrag.bootstrap.dependency_diagnostics import (
+    DependencyDiagnostics,
+    DependencyStatus,
+)
 from plugrag.config.settings import Settings
 
 
@@ -33,7 +38,11 @@ def patch_composition_dependencies(
     token_counter = MagicMock(name="token_counter")
     ollama_config = MagicMock(name="ollama_config")
     generation_provider = MagicMock(name="generation_provider")
+    generation_provider.health_check.return_value = True
+
     vector_store = MagicMock(name="vector_store")
+    vector_store.health_check.return_value = None
+
     vector_store_service = MagicMock(name="vector_store_service")
     context_assembly_service = MagicMock(name="context_assembly_service")
     context_policy = MagicMock(name="context_policy")
@@ -132,6 +141,11 @@ def test_build_container_wires_production_dependencies(
         is dependencies["rag_orchestration_service"]
     )
 
+    assert isinstance(
+        container.dependency_diagnostics,
+        DependencyDiagnostics,
+    )
+
     dependencies["SentenceTransformerEmbedder"].assert_called_once_with(
         model_name=settings.embedding_model,
         device=settings.embedding_device,
@@ -188,6 +202,50 @@ def test_build_container_wires_production_dependencies(
         prompt_template=GROUNDED_QA_PROMPT,
         generation_provider=dependencies["generation_provider"],
     )
+
+
+def test_build_container_does_not_execute_dependency_health_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Container construction must compose diagnostics without executing them.
+
+    This prevents startup from becoming dependent on external provider
+    availability and keeps diagnostics explicitly caller-controlled.
+    """
+
+    dependencies = patch_composition_dependencies(monkeypatch)
+
+    container = build_container(Settings())
+
+    dependencies["generation_provider"].health_check.assert_not_called()
+    dependencies["vector_store"].health_check.assert_not_called()
+
+    assert isinstance(
+        container.dependency_diagnostics,
+        DependencyDiagnostics,
+    )
+
+
+def test_container_dependency_diagnostics_reference_composed_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Diagnostics must inspect the same adapters used by the container."""
+
+    dependencies = patch_composition_dependencies(monkeypatch)
+
+    container = build_container(Settings())
+
+    # Exercise the public diagnostic operation. The configured test
+    # doubles report both dependencies as healthy.
+    result = container.dependency_diagnostics.check()
+
+    assert result.status is DependencyStatus.HEALTHY
+    assert result.ollama.status is DependencyStatus.HEALTHY
+    assert result.qdrant.status is DependencyStatus.HEALTHY
+
+    dependencies["generation_provider"].health_check.assert_called_once_with()
+    dependencies["vector_store"].health_check.assert_called_once_with()
 
 
 def test_build_container_exposes_configured_retrieval_limit(
@@ -303,6 +361,12 @@ def test_container_close_is_idempotent() -> None:
     """Successful shutdown must not close the resource more than once."""
 
     vector_store = MagicMock(name="vector_store")
+    generation_provider = MagicMock(name="generation_provider")
+
+    diagnostics = DependencyDiagnostics(
+        generation_provider=generation_provider,
+        vector_store=vector_store,
+    )
 
     container = PlugRAGContainer(
         settings=Settings(),
@@ -311,8 +375,9 @@ def test_container_close_is_idempotent() -> None:
         vector_store_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
-        generation_provider=object(),  # type: ignore[arg-type]
+        generation_provider=generation_provider,
         rag_orchestration_service=object(),  # type: ignore[arg-type]
+        dependency_diagnostics=diagnostics,
     )
 
     assert container.is_closed is False
@@ -321,6 +386,9 @@ def test_container_close_is_idempotent() -> None:
     container.close()
 
     vector_store.close.assert_called_once_with()
+    generation_provider.health_check.assert_not_called()
+    vector_store.health_check.assert_not_called()
+
     assert container.is_closed is True
 
 
@@ -332,6 +400,12 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
         RuntimeError("Temporary cleanup failure"),
         None,
     ]
+    generation_provider = MagicMock(name="generation_provider")
+
+    diagnostics = DependencyDiagnostics(
+        generation_provider=generation_provider,
+        vector_store=vector_store,
+    )
 
     container = PlugRAGContainer(
         settings=Settings(),
@@ -340,8 +414,9 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
         vector_store_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
-        generation_provider=object(),  # type: ignore[arg-type]
+        generation_provider=generation_provider,
         rag_orchestration_service=object(),  # type: ignore[arg-type]
+        dependency_diagnostics=diagnostics,
     )
 
     with pytest.raises(
@@ -360,9 +435,19 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
     ]
     assert container.is_closed is True
 
+    # Closing the container must not execute diagnostics.
+    generation_provider.health_check.assert_not_called()
+    vector_store.health_check.assert_not_called()
+
 
 def test_container_does_not_close_resources_after_successful_shutdown() -> None:
     vector_store = MagicMock(name="vector_store")
+    generation_provider = MagicMock(name="generation_provider")
+
+    diagnostics = DependencyDiagnostics(
+        generation_provider=generation_provider,
+        vector_store=vector_store,
+    )
 
     container = PlugRAGContainer(
         settings=Settings(),
@@ -371,11 +456,15 @@ def test_container_does_not_close_resources_after_successful_shutdown() -> None:
         vector_store_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
-        generation_provider=object(),  # type: ignore[arg-type]
+        generation_provider=generation_provider,
         rag_orchestration_service=object(),  # type: ignore[arg-type]
+        dependency_diagnostics=diagnostics,
     )
 
     container.close()
 
     assert container.is_closed is True
     assert container.retrieval_top_k == container.settings.retrieval_top_k
+
+    generation_provider.health_check.assert_not_called()
+    vector_store.health_check.assert_not_called()

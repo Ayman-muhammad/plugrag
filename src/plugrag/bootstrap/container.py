@@ -8,12 +8,15 @@ Responsibilities:
     - Construct production infrastructure adapters.
     - Validate compatibility between embedding model and vector storage.
     - Wire infrastructure adapters into application services.
+    - Compose internal dependency diagnostics.
     - Own the lifecycle of resources that expose explicit cleanup methods.
     - Roll back partially completed construction when initialization fails.
 
 Architectural boundaries:
     - Domain and application modules remain independent of this module.
     - Infrastructure adapters are instantiated only at this boundary.
+    - Dependency diagnostics inspect infrastructure capabilities without
+      taking ownership of the inspected adapters.
     - The FastAPI application factory manages the container's lifetime.
     - HTTP concerns do not belong in this module.
 """
@@ -39,6 +42,7 @@ from plugrag.application.retrieval.vector_store_service import (
     VectorStoreService,
 )
 from plugrag.bootstrap.default_prompts import GROUNDED_QA_PROMPT
+from plugrag.bootstrap.dependency_diagnostics import DependencyDiagnostics
 from plugrag.config.settings import Settings
 from plugrag.infrastructure.embeddings.sentence_transformer import (
     SentenceTransformerEmbedder,
@@ -61,6 +65,10 @@ class PlugRAGContainer:
     The container retains important application and infrastructure
     objects for the lifetime of the application.
 
+    DependencyDiagnostics is a lightweight coordinator. It references
+    the already-composed generation provider and vector store but does
+    not own, initialize, or close either adapter.
+
     QdrantVectorStore is the only currently composed resource with an
     explicit close contract. Its ownership is transferred to this
     container after successful construction.
@@ -76,6 +84,7 @@ class PlugRAGContainer:
     prompt_construction_service: PromptConstructionService
     generation_provider: OllamaGenerationProvider
     rag_orchestration_service: RAGOrchestrationService
+    dependency_diagnostics: DependencyDiagnostics
 
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -100,6 +109,9 @@ class PlugRAGContainer:
         If Qdrant raises during shutdown, the exception is propagated
         and the container remains eligible for a subsequent cleanup
         attempt.
+
+        DependencyDiagnostics is deliberately not closed here because
+        it does not own the adapters it inspects.
         """
 
         if self._closed:
@@ -137,8 +149,13 @@ def build_container(settings: Settings) -> PlugRAGContainer:
         4. Load the configured tokenizer and revision.
         5. Construct the generation provider.
         6. Initialize the persistent Qdrant vector store.
-        7. Construct application services.
-        8. Transfer resource ownership to the returned container.
+        7. Compose the internal dependency diagnostics coordinator.
+        8. Construct application services.
+        9. Transfer resource ownership to the returned container.
+
+    Dependency diagnostics:
+        The coordinator is composed during startup but does not execute
+        health checks. Callers must explicitly invoke its check() method.
 
     Startup rollback:
         If construction fails after Qdrant initialization, the
@@ -204,7 +221,7 @@ def build_container(settings: Settings) -> PlugRAGContainer:
     )
 
     # ------------------------------------------------------------------
-    # 4. Persistent vector storage
+    # 4. Persistent vector storage and dependency diagnostics
     # ------------------------------------------------------------------
 
     # Qdrant initialization creates or opens persistent storage and
@@ -218,6 +235,16 @@ def build_container(settings: Settings) -> PlugRAGContainer:
             model_name=settings.embedding_model,
             path=settings.qdrant_persist_directory,
             collection_name=settings.qdrant_collection_name,
+        )
+
+        # Compose the diagnostic coordinator only after both adapters
+        # exist. This validates their diagnostic capabilities without
+        # performing network, model, or database health checks.
+        #
+        # The coordinator does not take ownership of either adapter.
+        dependency_diagnostics = DependencyDiagnostics(
+            generation_provider=generation_provider,
+            vector_store=vector_store,
         )
 
         # --------------------------------------------------------------
@@ -250,7 +277,8 @@ def build_container(settings: Settings) -> PlugRAGContainer:
         )
 
         # Ownership transfers to the container only after every
-        # application dependency has been constructed successfully.
+        # application dependency and the diagnostic coordinator have
+        # been constructed successfully.
         return PlugRAGContainer(
             settings=settings,
             embedder=embedder,
@@ -260,6 +288,7 @@ def build_container(settings: Settings) -> PlugRAGContainer:
             prompt_construction_service=prompt_construction_service,
             generation_provider=generation_provider,
             rag_orchestration_service=rag_orchestration_service,
+            dependency_diagnostics=dependency_diagnostics,
         )
 
     except BaseException:
