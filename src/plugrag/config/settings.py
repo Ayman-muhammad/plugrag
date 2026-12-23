@@ -22,6 +22,15 @@ Tokenizer policy:
     TOKENIZER_REVISION optionally pins tokenizer resolution to a specific
     Hugging Face revision. Production deployments should use an immutable
     commit hash rather than a mutable branch or tag.
+
+Observability policy:
+    Telemetry is disabled by default.
+    When enabled, PlugRAG exports telemetry through an OpenTelemetry
+    Protocol (OTLP) HTTP endpoint.
+
+    The settings module validates endpoint configuration only. It never
+    initializes exporters, network clients, telemetry providers, or other
+    external resources.
 """
 
 from __future__ import annotations
@@ -31,6 +40,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 _SUPPORTED_ENVIRONMENTS = frozenset(
     {"development", "test", "staging", "production"}
@@ -43,6 +53,8 @@ _SUPPORTED_LOG_LEVELS = frozenset(
 _SUPPORTED_LLM_PROVIDERS = frozenset({"ollama"})
 _SUPPORTED_EMBEDDING_PROVIDERS = frozenset({"huggingface"})
 _SUPPORTED_VECTOR_STORE_PROVIDERS = frozenset({"qdrant"})
+
+_DEFAULT_OTLP_ENDPOINT = "http://localhost:4318"
 
 
 def _parse_bool(name: str, value: str) -> bool:
@@ -84,6 +96,65 @@ def _parse_float(name: str, value: str) -> float:
     return parsed
 
 
+def _validate_otlp_endpoint(value: str) -> None:
+    """
+    Validate an absolute HTTP(S) OTLP collector endpoint.
+
+    Paths are permitted because collectors may expose OTLP endpoints
+    behind a reverse proxy or under a deployment-specific base path.
+
+    Credentials, query parameters, and fragments are deliberately
+    rejected to prevent accidental inclusion of secrets in endpoint
+    configuration and telemetry diagnostics.
+
+    An explicitly supplied port must be within the valid TCP port range.
+    """
+
+    try:
+        parsed = urlsplit(value)
+
+        # Accessing hostname and port performs additional validation
+        # for malformed authorities and invalid port declarations.
+        hostname = parsed.hostname
+        port = parsed.port
+
+    except ValueError as exc:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must be a valid HTTP(S) URL."
+        ) from exc
+
+    if parsed.scheme.lower() not in {"http", "https"}:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must use HTTP or HTTPS."
+        )
+
+    if not parsed.netloc or not hostname:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must include a hostname."
+        )
+
+    # urlsplit() rejects ports above 65535, but accepts port zero.
+    # Port zero is not appropriate for a configured OTLP destination.
+    # Referencing the parsed value in this condition also makes the
+    # validation explicit and avoids unused-expression/linter warnings.
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must use a port between "
+            "1 and 65535."
+        )
+
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must not contain credentials."
+        )
+
+    if parsed.query or parsed.fragment:
+        raise ValueError(
+            "otel_exporter_otlp_endpoint must not contain a query "
+            "string or fragment."
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """
@@ -94,7 +165,8 @@ class Settings:
     by the API composition root.
 
     The settings object contains configuration only. It does not
-    construct tokenizers, embedding models, database clients, or providers.
+    construct tokenizers, embedding models, database clients, providers,
+    or telemetry exporters.
     """
 
     # ------------------------------------------------------------------
@@ -104,6 +176,13 @@ class Settings:
     app_env: str = "development"
     app_name: str = "PlugRAG"
     log_level: str = "INFO"
+
+    # ------------------------------------------------------------------
+    # Observability
+    # ------------------------------------------------------------------
+
+    observability_enabled: bool = False
+    otel_exporter_otlp_endpoint: str = _DEFAULT_OTLP_ENDPOINT
 
     # ------------------------------------------------------------------
     # Generation provider
@@ -193,6 +272,20 @@ class Settings:
             self.vector_store_provider,
             _SUPPORTED_VECTOR_STORE_PROVIDERS,
         )
+
+        # Observability configuration is validated independently of
+        # whether telemetry is enabled. Invalid configuration should
+        # never remain silently dormant until a later deployment change.
+        if not isinstance(self.observability_enabled, bool):
+            raise TypeError(
+                "observability_enabled must be a boolean."
+            )
+
+        self._validate_non_empty_string(
+            "otel_exporter_otlp_endpoint",
+            self.otel_exporter_otlp_endpoint,
+        )
+        _validate_otlp_endpoint(self.otel_exporter_otlp_endpoint)
 
         self._validate_non_empty_string("llm_model", self.llm_model)
         self._validate_non_empty_string(
@@ -400,6 +493,15 @@ class Settings:
             app_env=get("APP_ENV", "development"),
             app_name=get("APP_NAME", "PlugRAG"),
             log_level=get("LOG_LEVEL", "INFO"),
+
+            observability_enabled=_parse_bool(
+                "OBSERVABILITY_ENABLED",
+                get("OBSERVABILITY_ENABLED", "false"),
+            ),
+            otel_exporter_otlp_endpoint=get(
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                _DEFAULT_OTLP_ENDPOINT,
+            ),
 
             llm_provider=get("LLM_PROVIDER", "ollama"),
             llm_model=get("LLM_MODEL", "qwen2.5:0.5b"),

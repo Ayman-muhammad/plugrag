@@ -231,6 +231,10 @@ def _make_test_application(
 
     The test endpoint deliberately emits a log record so the complete
     request-context-to-structured-log path can be verified.
+
+    Container construction is replaced with a lightweight test double.
+    The replacement accepts the telemetry keyword used by the production
+    application factory, keeping the mock compatible with its interface.
     """
 
     container = MagicMock(name="PlugRAGIntegrationContainer")
@@ -242,7 +246,7 @@ def _make_test_application(
     monkeypatch.setattr(
         app_module,
         "build_container",
-        lambda settings: container,
+        lambda settings, *, telemetry=None: container,
     )
 
     settings = Settings()

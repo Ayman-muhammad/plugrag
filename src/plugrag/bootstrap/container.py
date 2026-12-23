@@ -18,6 +18,7 @@ Architectural boundaries:
     - Dependency diagnostics inspect infrastructure capabilities without
       taking ownership of the inspected adapters.
     - The FastAPI application factory manages the container's lifetime.
+    - Telemetry lifecycle remains owned by the application factory.
     - HTTP concerns do not belong in this module.
 """
 
@@ -55,6 +56,7 @@ from plugrag.infrastructure.tokenizers.huggingface_token_counter import (
     HuggingFaceTokenCounter,
 )
 from plugrag.infrastructure.vectorstores.qdrant import QdrantVectorStore
+from plugrag.observability.telemetry import Telemetry
 
 
 @dataclass(slots=True)
@@ -73,7 +75,9 @@ class PlugRAGContainer:
     explicit close contract. Its ownership is transferred to this
     container after successful construction.
 
-    Other adapters currently expose no explicit shutdown method.
+    Telemetry is injected into the orchestration service but remains
+    owned by the application factory. It is deliberately not a container
+    resource and is never initialized or shut down here.
     """
 
     settings: Settings
@@ -112,6 +116,9 @@ class PlugRAGContainer:
 
         DependencyDiagnostics is deliberately not closed here because
         it does not own the adapters it inspects.
+
+        Telemetry is deliberately not closed here because its lifecycle
+        belongs to the FastAPI application factory.
         """
 
         if self._closed:
@@ -121,13 +128,23 @@ class PlugRAGContainer:
         self._closed = True
 
 
-def build_container(settings: Settings) -> PlugRAGContainer:
+def build_container(
+    settings: Settings,
+    *,
+    telemetry: Telemetry | None = None,
+) -> PlugRAGContainer:
     """
     Construct the complete production dependency graph.
 
     Args:
         settings:
             Previously validated immutable application settings.
+        telemetry:
+            Optional application-owned telemetry implementation.
+            When supplied, it is injected into RAG orchestration.
+            Its initialization and shutdown remain the responsibility
+            of the caller. When omitted, the orchestration service
+            retains its own NoOpTelemetry default.
 
     Returns:
         A container owning the composed application dependencies.
@@ -162,10 +179,18 @@ def build_container(settings: Settings) -> PlugRAGContainer:
         internally owned Qdrant client is closed before the original
         exception is propagated. Cleanup failures cannot replace the
         original construction exception.
+
+    Telemetry ownership:
+        This function only injects the supplied telemetry implementation.
+        It never initializes, shuts down, or otherwise assumes ownership
+        of telemetry resources.
     """
 
     if not isinstance(settings, Settings):
         raise TypeError("settings must be a Settings instance.")
+
+    if telemetry is not None and not isinstance(telemetry, Telemetry):
+        raise TypeError("telemetry must satisfy the Telemetry protocol.")
 
     # ------------------------------------------------------------------
     # 1. Embedding infrastructure
@@ -267,14 +292,27 @@ def build_container(settings: Settings) -> PlugRAGContainer:
 
         prompt_construction_service = PromptConstructionService()
 
-        rag_orchestration_service = RAGOrchestrationService(
-            retrieval_service=vector_store_service,
-            context_assembly_service=context_assembly_service,
-            context_policy=context_policy,
-            prompt_construction_service=prompt_construction_service,
-            prompt_template=GROUNDED_QA_PROMPT,
-            generation_provider=generation_provider,
-        )
+        # Preserve the existing constructor contract when telemetry
+        # is omitted. This keeps direct container callers and existing
+        # composition tests backward-compatible.
+        orchestration_dependencies = {
+            "retrieval_service": vector_store_service,
+            "context_assembly_service": context_assembly_service,
+            "context_policy": context_policy,
+            "prompt_construction_service": prompt_construction_service,
+            "prompt_template": GROUNDED_QA_PROMPT,
+            "generation_provider": generation_provider,
+        }
+
+        if telemetry is None:
+            rag_orchestration_service = RAGOrchestrationService(
+                **orchestration_dependencies,
+            )
+        else:
+            rag_orchestration_service = RAGOrchestrationService(
+                **orchestration_dependencies,
+                telemetry=telemetry,
+            )
 
         # Ownership transfers to the container only after every
         # application dependency and the diagnostic coordinator have

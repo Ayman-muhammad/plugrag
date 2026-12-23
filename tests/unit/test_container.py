@@ -1,9 +1,12 @@
 """Unit tests for PlugRAG's production dependency composition root.
 
-These tests verify dependency wiring, configuration compatibility,
-dependency-diagnostics composition, startup rollback, and resource
-lifecycle without loading real models, contacting external providers,
-or creating persistent storage.
+These tests verify dependency wiring, telemetry injection, configuration
+compatibility, dependency-diagnostics composition, startup rollback, and
+resource lifecycle without loading real models, contacting external
+providers, or creating persistent storage.
+
+The tests also enforce the ownership boundary: the composition root passes
+telemetry to the application service but does not own its lifecycle.
 """
 
 from __future__ import annotations
@@ -23,6 +26,18 @@ from plugrag.bootstrap.dependency_diagnostics import (
     DependencyStatus,
 )
 from plugrag.config.settings import Settings
+from plugrag.observability.noop_telemetry import NoOpTelemetry
+
+
+class LifecycleTrackingTelemetry(NoOpTelemetry):
+    """No-op telemetry test double that exposes an observable shutdown hook."""
+
+    def __init__(self) -> None:
+        self.shutdown_calls = 0
+
+    def shutdown(self) -> None:
+        """Record an attempted lifecycle shutdown."""
+        self.shutdown_calls += 1
 
 
 def patch_composition_dependencies(
@@ -204,6 +219,64 @@ def test_build_container_wires_production_dependencies(
     )
 
 
+def test_build_container_injects_supplied_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit telemetry must reach the orchestration service unchanged."""
+
+    telemetry = NoOpTelemetry()
+    dependencies = patch_composition_dependencies(monkeypatch)
+
+    container = build_container(
+        Settings(),
+        telemetry=telemetry,
+    )
+
+    assert isinstance(container, PlugRAGContainer)
+    assert (
+        container.rag_orchestration_service
+        is dependencies["rag_orchestration_service"]
+    )
+
+    dependencies["RAGOrchestrationService"].assert_called_once_with(
+        retrieval_service=dependencies["vector_store_service"],
+        context_assembly_service=dependencies[
+            "context_assembly_service"
+        ],
+        context_policy=dependencies["context_policy"],
+        prompt_construction_service=dependencies[
+            "prompt_construction_service"
+        ],
+        prompt_template=GROUNDED_QA_PROMPT,
+        generation_provider=dependencies["generation_provider"],
+        telemetry=telemetry,
+    )
+
+
+def test_container_does_not_own_telemetry_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Container shutdown must not shut down application-owned telemetry."""
+
+    telemetry = LifecycleTrackingTelemetry()
+    dependencies = patch_composition_dependencies(monkeypatch)
+
+    container = build_container(
+        Settings(),
+        telemetry=telemetry,
+    )
+
+    # The telemetry instance is passed to the application service, but it
+    # is deliberately not retained as a container-owned resource.
+    assert not hasattr(container, "telemetry")
+
+    container.close()
+
+    # The container owns the vector store, not the telemetry provider.
+    dependencies["vector_store"].close.assert_called_once_with()
+    assert telemetry.shutdown_calls == 0
+
+
 def test_build_container_does_not_execute_dependency_health_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -236,8 +309,6 @@ def test_container_dependency_diagnostics_reference_composed_adapters(
 
     container = build_container(Settings())
 
-    # Exercise the public diagnostic operation. The configured test
-    # doubles report both dependencies as healthy.
     result = container.dependency_diagnostics.check()
 
     assert result.status is DependencyStatus.HEALTHY
@@ -285,9 +356,6 @@ def test_embedding_dimension_mismatch_prevents_qdrant_initialization(
         build_container(settings)
 
     dependencies["QdrantVectorStore"].assert_not_called()
-
-    # Tokenizer and generation initialization happen after the
-    # embedding compatibility check.
     dependencies["HuggingFaceTokenCounter"].assert_not_called()
     dependencies["OllamaConfig"].assert_not_called()
 
@@ -435,7 +503,6 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
     ]
     assert container.is_closed is True
 
-    # Closing the container must not execute diagnostics.
     generation_provider.health_check.assert_not_called()
     vector_store.health_check.assert_not_called()
 

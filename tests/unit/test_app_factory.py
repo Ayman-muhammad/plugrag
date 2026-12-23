@@ -1,36 +1,37 @@
 """
 Unit tests for the PlugRAG FastAPI application factory.
 
-These tests verify application configuration and resource lifecycle
-without constructing real infrastructure adapters.
+These tests verify application configuration, dependency publication,
+observability integration, and resource lifecycle without constructing
+real infrastructure adapters or contacting external services.
 
-Container construction is mocked so the tests do not require:
-    - Downloaded embedding models.
-    - Cached Hugging Face tokenizers.
-    - A running Ollama server.
-    - Qdrant initialization or persistent storage.
-
-The tests exercise the FastAPI lifespan directly. This avoids coupling
-the application-factory tests to HTTP client compatibility while still
-testing the actual startup and shutdown lifecycle.
+Container construction and telemetry management are mocked. The tests
+exercise the actual FastAPI lifespan directly, avoiding unnecessary
+coupling to HTTP client compatibility.
 """
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 
 import plugrag.bootstrap.app as app_module
+import plugrag.observability.opentelemetry.manager as manager_module
 from plugrag.api.middleware import RequestCorrelationMiddleware
 from plugrag.config.settings import Settings
+from plugrag.observability.noop_telemetry import NoOpTelemetry
 
 
-def make_settings() -> Settings:
+def make_settings(*, observability_enabled: bool = False) -> Settings:
     """Create valid, isolated settings for application-factory tests."""
-    return Settings()
+    return replace(
+        Settings(),
+        observability_enabled=observability_enabled,
+    )
 
 
 def make_container(
@@ -40,8 +41,8 @@ def make_container(
     """
     Create a lightweight container substitute.
 
-    The factory only requires the container to expose the application
-    service, retrieval limit, and close operation.
+    The application factory requires the container to expose the
+    orchestration service, retrieval limit, and close operation.
     """
 
     return MagicMock(
@@ -59,6 +60,61 @@ def assert_application_state_is_clear(app: FastAPI) -> None:
     assert not hasattr(app.state, "container")
     assert not hasattr(app.state, "rag_orchestration_service")
     assert not hasattr(app.state, "retrieval_top_k")
+    assert not hasattr(app.state, "telemetry")
+
+
+def install_fake_telemetry_manager(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    events: list[str] | None = None,
+    initialize_error: BaseException | None = None,
+    shutdown_error: BaseException | None = None,
+) -> MagicMock:
+    """
+    Install a controllable telemetry-manager substitute.
+
+    The returned constructor mock exposes the created manager through
+    its return value, allowing tests to verify lifecycle operations.
+    """
+
+    manager = MagicMock(name="OpenTelemetryManagerMock")
+    manager.initialize.side_effect = (
+        initialize_error if initialize_error is not None else None
+    )
+    manager.shutdown.side_effect = (
+        shutdown_error if shutdown_error is not None else None
+    )
+
+    if events is not None:
+        manager.initialize.side_effect = (
+            lambda: events.append("telemetry_initialize")
+        )
+        manager.shutdown.side_effect = (
+            lambda: events.append("telemetry_shutdown")
+        )
+
+        if initialize_error is not None:
+            manager.initialize.side_effect = [
+                initialize_error,
+            ]
+
+        if shutdown_error is not None:
+            manager.shutdown.side_effect = [
+                shutdown_error,
+            ]
+
+    constructor = MagicMock(
+        name="OpenTelemetryManagerConstructor",
+        return_value=manager,
+    )
+
+    monkeypatch.setattr(
+        manager_module,
+        "OpenTelemetryManager",
+        constructor,
+    )
+
+    return constructor
 
 
 def test_create_app_returns_fastapi_application() -> None:
@@ -159,7 +215,13 @@ def test_container_is_built_once_and_published_during_lifespan(
 
     async def exercise_lifespan() -> None:
         async with app.router.lifespan_context(app):
-            build.assert_called_once_with(settings)
+            build.assert_called_once()
+
+            assert build.call_args.args == (settings,)
+            assert isinstance(
+                build.call_args.kwargs["telemetry"],
+                NoOpTelemetry,
+            )
 
             assert app.state.container is container
             assert (
@@ -167,6 +229,7 @@ def test_container_is_built_once_and_published_during_lifespan(
                 is container.rag_orchestration_service
             )
             assert app.state.retrieval_top_k == 9
+            assert isinstance(app.state.telemetry, NoOpTelemetry)
 
             container.close.assert_not_called()
 
@@ -294,11 +357,465 @@ def test_each_application_instance_owns_an_independent_container(
 
     asyncio.run(exercise_lifespans())
 
-    build.assert_called_with(settings)
     assert build.call_count == 2
-
     first_container.close.assert_called_once_with()
     second_container.close.assert_called_once_with()
 
     assert_application_state_is_clear(first_app)
     assert_application_state_is_clear(second_app)
+
+
+def test_disabled_observability_uses_noop_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disabled observability must inject NoOpTelemetry without a manager."""
+
+    settings = make_settings(observability_enabled=False)
+    container = make_container()
+    build = MagicMock(return_value=container)
+
+    manager_constructor = install_fake_telemetry_manager(monkeypatch)
+
+    monkeypatch.setattr(app_module, "build_container", build)
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            manager_constructor.assert_not_called()
+
+            telemetry = build.call_args.kwargs["telemetry"]
+
+            assert isinstance(telemetry, NoOpTelemetry)
+            assert app.state.telemetry is telemetry
+
+    asyncio.run(exercise_lifespan())
+
+    manager_constructor.assert_not_called()
+    container.close.assert_called_once_with()
+    assert_application_state_is_clear(app)
+
+
+def test_enabled_observability_initializes_before_container_construction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telemetry must be initialized before dependent services are built."""
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+    events: list[str] = []
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        events=events,
+    )
+
+    def build_container(
+        received_settings: Settings,
+        *,
+        telemetry: object,
+    ) -> MagicMock:
+        assert received_settings is settings
+        assert telemetry is manager_constructor.return_value
+        events.append("container_build")
+        return container
+
+    build = MagicMock(side_effect=build_container)
+
+    monkeypatch.setattr(app_module, "build_container", build)
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            assert app.state.telemetry is manager_constructor.return_value
+            assert app.state.container is container
+
+            assert events == [
+                "telemetry_initialize",
+                "container_build",
+            ]
+
+    asyncio.run(exercise_lifespan())
+
+    assert manager_constructor.call_count == 1
+    manager_constructor.assert_called_once_with(
+        service_name=settings.app_name,
+        otlp_endpoint=settings.otel_exporter_otlp_endpoint,
+    )
+
+    manager_constructor.return_value.initialize.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    container.close.assert_called_once_with()
+
+    assert events == [
+        "telemetry_initialize",
+        "container_build",
+        "telemetry_shutdown",
+    ]
+
+    assert_application_state_is_clear(app)
+
+
+def test_telemetry_initialization_failure_prevents_container_creation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A telemetry startup failure must prevent application construction."""
+
+    settings = make_settings(observability_enabled=True)
+    startup_error = RuntimeError("Telemetry initialization failed")
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        initialize_error=startup_error,
+    )
+
+    build = MagicMock()
+    monkeypatch.setattr(app_module, "build_container", build)
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            pytest.fail("Lifespan must not start after telemetry failure.")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Telemetry initialization failed",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    build.assert_not_called()
+
+    manager_constructor.return_value.initialize.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert_application_state_is_clear(app)
+
+
+def test_container_build_failure_shuts_down_initialized_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Container startup failure must roll back initialized telemetry."""
+
+    settings = make_settings(observability_enabled=True)
+    startup_error = RuntimeError("Container initialization failed")
+
+    manager_constructor = install_fake_telemetry_manager(monkeypatch)
+
+    build = MagicMock(side_effect=startup_error)
+    monkeypatch.setattr(app_module, "build_container", build)
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            pytest.fail("Lifespan must not start after container failure.")
+
+    with pytest.raises(
+        RuntimeError,
+        match="Container initialization failed",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    build.assert_called_once()
+
+    manager_constructor.return_value.initialize.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert_application_state_is_clear(app)
+
+
+def test_container_close_failure_does_not_prevent_telemetry_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telemetry cleanup must run even if container cleanup fails."""
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+    container.close.side_effect = RuntimeError("Container shutdown failed")
+
+    manager_constructor = install_fake_telemetry_manager(monkeypatch)
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            assert app.state.container is container
+
+    with pytest.raises(
+        RuntimeError,
+        match="Container shutdown failed",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    container.close.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert_application_state_is_clear(app)
+
+
+def test_telemetry_shutdown_failure_still_clears_application_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Telemetry shutdown failure must not leave stale application state."""
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+    shutdown_error = RuntimeError("Telemetry shutdown failed")
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        shutdown_error=shutdown_error,
+    )
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            assert app.state.container is container
+
+    with pytest.raises(
+        RuntimeError,
+        match="Telemetry shutdown failed",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    container.close.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert_application_state_is_clear(app)
+
+
+def test_runtime_error_is_preserved_when_both_cleanup_actions_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    A runtime failure must remain primary when both cleanup actions fail.
+
+    Cleanup must still attempt both resources, but secondary cleanup
+    failures must not replace the exception raised by application work.
+    """
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+
+    container.close.side_effect = RuntimeError(
+        "Container cleanup failed"
+    )
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        shutdown_error=RuntimeError("Telemetry cleanup failed"),
+    )
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            raise ValueError("Original application failure")
+
+    with pytest.raises(
+        ValueError,
+        match="Original application failure",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    container.close.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert_application_state_is_clear(app)
+
+
+def test_logging_failure_does_not_interrupt_lifecycle_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    A broken logging handler must not interrupt independent cleanup.
+
+    When container cleanup fails and logging that failure also raises,
+    telemetry shutdown must still execute and application state must
+    still be cleared.
+
+    The original container cleanup exception remains the primary
+    shutdown error.
+    """
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+
+    container_cleanup_error = RuntimeError(
+        "Container shutdown failed"
+    )
+    container.close.side_effect = container_cleanup_error
+
+    manager_constructor = install_fake_telemetry_manager(monkeypatch)
+
+    logging_error = OSError("Logging handler failed")
+    log_exception = MagicMock(side_effect=logging_error)
+
+    monkeypatch.setattr(
+        app_module.logger,
+        "exception",
+        log_exception,
+    )
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            assert app.state.container is container
+
+    with pytest.raises(
+        RuntimeError,
+        match="Container shutdown failed",
+    ) as captured:
+        asyncio.run(exercise_lifespan())
+
+    assert captured.value is container_cleanup_error
+
+    container.close.assert_called_once_with()
+
+    manager_constructor.return_value.initialize.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    log_exception.assert_called_once_with(
+        "Failed to close the application container."
+    )
+
+    assert_application_state_is_clear(app)
+
+
+def test_process_control_failure_does_not_prevent_remaining_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    A process-control exception must not interrupt independent cleanup.
+
+    During normal shutdown, the first process-control exception must
+    propagate only after telemetry shutdown has also been attempted.
+    """
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+    cleanup_events: list[str] = []
+
+    def interrupt_container_cleanup() -> None:
+        cleanup_events.append("container_close")
+        raise KeyboardInterrupt("Container interrupted")
+
+    container.close.side_effect = interrupt_container_cleanup
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        events=cleanup_events,
+    )
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            assert app.state.container is container
+
+    with pytest.raises(
+        KeyboardInterrupt,
+        match="Container interrupted",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    container.close.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert cleanup_events == [
+        "telemetry_initialize",
+        "container_close",
+        "telemetry_shutdown",
+    ]
+
+    assert_application_state_is_clear(app)
+
+
+def test_cleanup_process_control_failure_preserves_application_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    Cleanup process-control exceptions must not mask application failures.
+
+    Even when container cleanup raises SystemExit, telemetry shutdown
+    must still be attempted and the original runtime exception retained.
+    """
+
+    settings = make_settings(observability_enabled=True)
+    container = make_container()
+    cleanup_events: list[str] = []
+
+    def exit_during_container_cleanup() -> None:
+        cleanup_events.append("container_close")
+        raise SystemExit("Cleanup interrupted")
+
+    container.close.side_effect = exit_during_container_cleanup
+
+    manager_constructor = install_fake_telemetry_manager(
+        monkeypatch,
+        events=cleanup_events,
+    )
+
+    monkeypatch.setattr(
+        app_module,
+        "build_container",
+        MagicMock(return_value=container),
+    )
+
+    app = app_module.create_app(settings)
+
+    async def exercise_lifespan() -> None:
+        async with app.router.lifespan_context(app):
+            raise ValueError("Original application failure")
+
+    with pytest.raises(
+        ValueError,
+        match="Original application failure",
+    ):
+        asyncio.run(exercise_lifespan())
+
+    container.close.assert_called_once_with()
+    manager_constructor.return_value.shutdown.assert_called_once_with()
+
+    assert cleanup_events == [
+        "telemetry_initialize",
+        "container_close",
+        "telemetry_shutdown",
+    ]
+
+    assert_application_state_is_clear(app)

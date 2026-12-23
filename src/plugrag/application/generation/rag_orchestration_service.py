@@ -1,4 +1,3 @@
-
 """
 Application service responsible for end-to-end RAG orchestration.
 
@@ -10,13 +9,30 @@ Operational failures are converted into structured RAGResult objects.
 Programming errors, invalid collaborator contracts, and unexpected
 exceptions are allowed to propagate so that defects are not hidden.
 
+Telemetry is injected through the framework-independent Telemetry
+protocol. NoOpTelemetry is used by default, preserving compatibility
+with existing callers and keeping observability optional.
+
+Telemetry is strictly best-effort:
+    - Telemetry failures never change an application result.
+    - Telemetry failures never suppress application exceptions.
+    - Only predefined stage, outcome, and execution-status values are
+      recorded.
+    - No prompts, documents, retrieved evidence, generated responses,
+      or exception messages are passed to telemetry.
+
 The service is stateless between executions: all execution-specific
-artifacts and timing measurements remain local to execute().
+artifacts, timing measurements, and telemetry outcomes remain local
+to execute().
 """
 
 from __future__ import annotations
 
+import logging
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from types import TracebackType
 
 from plugrag.application.context.context_assembly_policy import (
     ContextAssemblyPolicy,
@@ -60,6 +76,19 @@ from plugrag.domain.models.generation_response import (
 )
 from plugrag.domain.models.retrieved_evidence import RetrievedEvidence
 from plugrag.domain.models.vector_search_result import VectorSearchResult
+from plugrag.observability.noop_telemetry import NoOpTelemetry
+from plugrag.observability.telemetry import (
+    Telemetry,
+    TelemetryOutcome,
+    TelemetrySpan,
+)
+
+logger = logging.getLogger("plugrag.application.generation")
+
+OperationTelemetryCallbacks = tuple[
+    Callable[[RAGResult], None],
+    Callable[[RAGFailureStage], None],
+]
 
 
 class RAGOrchestrationService:
@@ -72,6 +101,9 @@ class RAGOrchestrationService:
     The service itself maintains no mutable execution state. A single
     instance can therefore be reused across requests, provided its
     injected collaborators support the same usage pattern.
+
+    Telemetry is an optional dependency. When omitted, a stateless
+    NoOpTelemetry implementation preserves the original behavior.
     """
 
     def __init__(
@@ -82,6 +114,8 @@ class RAGOrchestrationService:
         prompt_construction_service: PromptConstructionService,
         prompt_template: PromptTemplate,
         generation_provider: GenerationProvider,
+        *,
+        telemetry: Telemetry | None = None,
     ) -> None:
         """
         Initialize the orchestration service with validated dependencies.
@@ -89,6 +123,18 @@ class RAGOrchestrationService:
         Concrete application collaborators are checked explicitly.
         GenerationProvider is validated structurally because Protocol
         implementations are not necessarily runtime-checkable.
+
+        Args:
+            retrieval_service: Application retrieval service.
+            context_assembly_service: Context assembly service.
+            context_policy: Evidence selection and context budget policy.
+            prompt_construction_service: Prompt rendering service.
+            prompt_template: Configured prompt template.
+            generation_provider: Injected generation provider.
+            telemetry: Optional framework-independent telemetry provider.
+
+        Raises:
+            TypeError: If a required dependency violates its contract.
         """
 
         if not isinstance(retrieval_service, VectorStoreService):
@@ -131,12 +177,22 @@ class RAGOrchestrationService:
                 "generation_provider must expose a callable generate()."
             )
 
+        resolved_telemetry = (
+            telemetry if telemetry is not None else NoOpTelemetry()
+        )
+
+        if not isinstance(resolved_telemetry, Telemetry):
+            raise TypeError(
+                "telemetry must implement the Telemetry protocol."
+            )
+
         self._retrieval_service = retrieval_service
         self._context_assembly_service = context_assembly_service
         self._context_policy = context_policy
         self._prompt_construction_service = prompt_construction_service
         self._prompt_template = prompt_template
         self._generation_provider = generation_provider
+        self._telemetry = resolved_telemetry
 
     def execute(
         self,
@@ -159,6 +215,8 @@ class RAGOrchestrationService:
         the failure.
 
         Unexpected exceptions and invalid collaborator outputs propagate.
+        Telemetry failures are isolated from both successful and failed
+        application executions.
         """
 
         if not isinstance(request, RAGOrchestrationRequest):
@@ -168,11 +226,49 @@ class RAGOrchestrationService:
 
         execution_started = time.perf_counter()
 
+        with self._instrument_operation(
+            execution_started
+        ) as operation_callbacks:
+            record_result, record_failure_stage = operation_callbacks
+
+            result = self._execute_pipeline(
+                request=request,
+                execution_started=execution_started,
+                on_stage_failure=record_failure_stage,
+            )
+
+            record_result(result)
+            return result
+
+    def _execute_pipeline(
+        self,
+        request: RAGOrchestrationRequest,
+        execution_started: float,
+        on_stage_failure: Callable[[RAGFailureStage], None],
+    ) -> RAGResult:
+        """
+        Execute the application pipeline without owning operation telemetry.
+
+        Each predefined pipeline stage is instrumented independently.
+        The outer operation scope records the final RAG result.
+
+        The failure callback belongs to this execution only. It allows
+        stage instrumentation to report failure attribution to the
+        enclosing operation without storing request state on the service.
+        """
+
         # Stage 1: Retrieval.
-        retrieval_results = self._retrieve(
-            request=request,
-            execution_started=execution_started,
-        )
+        with self._instrument_stage(
+            RAGFailureStage.RETRIEVAL,
+            on_failure=on_stage_failure,
+        ) as mark_stage_failed:
+            retrieval_results = self._retrieve(
+                request=request,
+                execution_started=execution_started,
+            )
+
+            if isinstance(retrieval_results, RAGResult):
+                mark_stage_failed()
 
         if isinstance(retrieval_results, RAGResult):
             return retrieval_results
@@ -188,11 +284,18 @@ class RAGOrchestrationService:
         )
 
         # Stage 3: Context assembly.
-        context_assembly = self._assemble_context(
-            retrieved_evidence=retrieved_evidence,
-            retrieval_results=retrieval_results,
-            execution_started=execution_started,
-        )
+        with self._instrument_stage(
+            RAGFailureStage.CONTEXT_ASSEMBLY,
+            on_failure=on_stage_failure,
+        ) as mark_stage_failed:
+            context_assembly = self._assemble_context(
+                retrieved_evidence=retrieved_evidence,
+                retrieval_results=retrieval_results,
+                execution_started=execution_started,
+            )
+
+            if isinstance(context_assembly, RAGResult):
+                mark_stage_failed()
 
         if isinstance(context_assembly, RAGResult):
             return context_assembly
@@ -200,6 +303,10 @@ class RAGOrchestrationService:
         # Stage 4: Stop cleanly when context assembly selected no
         # evidence. An empty context must never be sent to generation.
         if context_assembly.selected_count == 0:
+            self._record_skipped_stage(
+                RAGFailureStage.GENERATION
+            )
+
             return RAGResult(
                 status=RAGExecutionStatus.NO_EVIDENCE,
                 duration_ms=self._elapsed_ms(execution_started),
@@ -212,40 +319,66 @@ class RAGOrchestrationService:
         #
         # Prompt rendering errors are not converted into operational
         # failures. Invalid templates or variable contracts should
-        # remain visible to the caller.
-        rendered_prompt = self._render_prompt(
-            request=request,
-            context_assembly=context_assembly,
-        )
+        # remain visible to the caller. The stage scope records failure
+        # before allowing such exceptions to propagate.
+        with self._instrument_stage(
+            RAGFailureStage.PROMPT_CONSTRUCTION,
+            on_failure=on_stage_failure,
+        ):
+            rendered_prompt = self._render_prompt(
+                request=request,
+                context_assembly=context_assembly,
+            )
 
         # Stage 6: Generation.
-        generation_outcome = self._generate(
-            request=request,
-            rendered_prompt=rendered_prompt,
-            retrieval_results=retrieval_results,
-            retrieved_evidence=retrieved_evidence,
-            context_assembly=context_assembly,
-            execution_started=execution_started,
-        )
+        #
+        # Provider invocation, response contract validation, and
+        # GenerationResult construction all belong to this stage.
+        # This ensures malformed provider responses are measured as
+        # generation-stage failures rather than successful generation.
+        with self._instrument_stage(
+            RAGFailureStage.GENERATION,
+            on_failure=on_stage_failure,
+        ) as mark_stage_failed:
+            generation_outcome = self._generate(
+                request=request,
+                rendered_prompt=rendered_prompt,
+                retrieval_results=retrieval_results,
+                retrieved_evidence=retrieved_evidence,
+                context_assembly=context_assembly,
+                execution_started=execution_started,
+            )
+
+            if isinstance(generation_outcome, RAGResult):
+                mark_stage_failed()
+                generation_result = None
+            else:
+                response, generation_duration_ms = generation_outcome
+
+                # Validate the provider contract outside the operational
+                # exception handler. A malformed response is a programming
+                # or adapter contract defect, not a recognized provider
+                # failure.
+                if not isinstance(response, GenerationResponse):
+                    raise TypeError(
+                        "generation_provider.generate() must return a "
+                        "GenerationResponse."
+                    )
+
+                generation_result = self._build_generation_result(
+                    response=response,
+                    duration_ms=generation_duration_ms,
+                )
 
         if isinstance(generation_outcome, RAGResult):
             return generation_outcome
 
-        response, generation_duration_ms = generation_outcome
-
-        # Validate the provider contract outside the operational
-        # exception handler. A malformed response is a programming or
-        # adapter contract defect, not a recognized provider failure.
-        if not isinstance(response, GenerationResponse):
-            raise TypeError(
-                "generation_provider.generate() must return a "
-                "GenerationResponse."
+        if generation_result is None:
+            # Defensive invariant: a successful generation outcome must
+            # always produce a validated GenerationResult.
+            raise RuntimeError(
+                "Generation completed without a GenerationResult."
             )
-
-        generation_result = self._build_generation_result(
-            response=response,
-            duration_ms=generation_duration_ms,
-        )
 
         return RAGResult(
             status=self._map_execution_status(
@@ -258,6 +391,269 @@ class RAGOrchestrationService:
             rendered_prompt=rendered_prompt,
             generation=generation_result,
         )
+
+    @contextmanager
+    def _instrument_operation(
+        self,
+        execution_started: float,
+    ) -> Iterator[OperationTelemetryCallbacks]:
+        """
+        Instrument one complete orchestration attempt.
+
+        The yielded callbacks capture the final structured result and
+        the stage responsible for an unexpected exception.
+
+        Stage attribution is execution-local. An unexpected exception
+        raised within an instrumented stage is attributed to that stage.
+        An exception outside a stage retains a None failure stage.
+
+        Telemetry span and metric failures are deliberately isolated.
+        """
+
+        context_manager = None
+        span: TelemetrySpan | None = None
+        entered = False
+
+        try:
+            context_manager = self._telemetry.start_rag_operation()
+            span = context_manager.__enter__()
+            entered = True
+        except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+            self._log_telemetry_failure("operation_span_activation")
+
+        status = RAGExecutionStatus.FAILED
+        failure_stage: RAGFailureStage | None = None
+        exception_info: tuple[
+            type[BaseException] | None,
+            BaseException | None,
+            TracebackType | None,
+        ] = (None, None, None)
+
+        def record_result(result: RAGResult) -> None:
+            """Capture bounded result metadata for final telemetry."""
+
+            nonlocal status, failure_stage
+
+            status = result.status
+            failure_stage = result.failure_stage
+
+        def record_failure_stage(stage: RAGFailureStage) -> None:
+            """Capture the stage responsible for an execution failure."""
+
+            nonlocal failure_stage
+
+            failure_stage = stage
+
+        try:
+            yield record_result, record_failure_stage
+        except BaseException:
+            # Preserve unexpected application exceptions. Do not reset
+            # failure_stage: the stage callback may already have supplied
+            # accurate attribution for an exception raised inside a stage.
+            exception_info = self._current_exception_info()
+            status = RAGExecutionStatus.FAILED
+            raise
+        finally:
+            outcome = self._operation_outcome(status)
+
+            self._finish_span(
+                context_manager=context_manager,
+                span=span,
+                entered=entered,
+                outcome=outcome,
+                exception_info=exception_info,
+            )
+
+            try:
+                self._telemetry.record_rag_result(
+                    status=status,
+                    duration_ms=self._elapsed_ms(execution_started),
+                    failure_stage=failure_stage,
+                )
+            except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+                self._log_telemetry_failure(
+                    "operation_metric_recording"
+                )
+
+    @contextmanager
+    def _instrument_stage(
+        self,
+        stage: RAGFailureStage,
+        *,
+        on_failure: Callable[[RAGFailureStage], None] | None = None,
+    ) -> Iterator[Callable[[], None]]:
+        """
+        Instrument one predefined pipeline stage.
+
+        The yielded callback marks a structured operational failure.
+        Unexpected exceptions also mark the stage as failed and propagate.
+
+        When supplied, on_failure reports the stage to the enclosing
+        operation scope. The callback is local to the current execution
+        and does not introduce shared mutable service state.
+        """
+
+        stage_started = time.perf_counter()
+
+        context_manager = None
+        span: TelemetrySpan | None = None
+        entered = False
+
+        try:
+            context_manager = self._telemetry.start_rag_stage(stage)
+            span = context_manager.__enter__()
+            entered = True
+        except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+            self._log_telemetry_failure("stage_span_activation")
+
+        outcome = TelemetryOutcome.COMPLETED
+        exception_info: tuple[
+            type[BaseException] | None,
+            BaseException | None,
+            TracebackType | None,
+        ] = (None, None, None)
+
+        def mark_stage_failed() -> None:
+            """Mark and attribute a structured failure for this stage."""
+
+            nonlocal outcome
+
+            outcome = TelemetryOutcome.FAILED
+
+            if on_failure is not None:
+                on_failure(stage)
+
+        try:
+            yield mark_stage_failed
+        except BaseException:
+            outcome = TelemetryOutcome.FAILED
+            exception_info = self._current_exception_info()
+
+            if on_failure is not None:
+                on_failure(stage)
+
+            raise
+        finally:
+            self._finish_span(
+                context_manager=context_manager,
+                span=span,
+                entered=entered,
+                outcome=outcome,
+                exception_info=exception_info,
+            )
+
+            try:
+                self._telemetry.record_rag_stage(
+                    stage=stage,
+                    outcome=outcome,
+                    duration_ms=self._elapsed_ms(stage_started),
+                )
+            except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+                self._log_telemetry_failure("stage_metric_recording")
+
+    def _record_skipped_stage(
+        self,
+        stage: RAGFailureStage,
+    ) -> None:
+        """
+        Record a deliberately skipped pipeline stage.
+
+        No tracing span is created because the stage did not execute.
+        A zero-duration metric records the explicit SKIPPED outcome.
+        """
+
+        try:
+            self._telemetry.record_rag_stage(
+                stage=stage,
+                outcome=TelemetryOutcome.SKIPPED,
+                duration_ms=0.0,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+            self._log_telemetry_failure("skipped_stage_metric_recording")
+
+    @staticmethod
+    def _finish_span(
+        *,
+        context_manager: object | None,
+        span: TelemetrySpan | None,
+        entered: bool,
+        outcome: TelemetryOutcome,
+        exception_info: tuple[
+            type[BaseException] | None,
+            BaseException | None,
+            TracebackType | None,
+        ],
+    ) -> None:
+        """
+        Finalize an activated telemetry span without masking application work.
+
+        Span outcome recording and context-manager exit are independent
+        best-effort operations. Neither is permitted to replace an
+        application result or exception.
+        """
+
+        if span is not None:
+            try:
+                span.set_outcome(outcome)
+            except Exception:  # noqa: BLE001 - telemetry must be non-fatal
+                RAGOrchestrationService._log_telemetry_failure(
+                    "span_outcome_recording"
+                )
+
+        if entered and context_manager is not None:
+            try:
+                context_manager.__exit__(*exception_info)
+            except Exception:  # noqa: BLE001 - preserve application outcome
+                RAGOrchestrationService._log_telemetry_failure(
+                    "span_finalization"
+                )
+
+    @staticmethod
+    def _current_exception_info() -> tuple[
+        type[BaseException] | None,
+        BaseException | None,
+        TracebackType | None,
+    ]:
+        """Return the active exception triple without inspecting its content."""
+
+        import sys
+
+        return sys.exc_info()
+
+    @staticmethod
+    def _operation_outcome(
+        status: RAGExecutionStatus,
+    ) -> TelemetryOutcome:
+        """Map a final RAG status to its bounded telemetry outcome."""
+
+        if status is RAGExecutionStatus.FAILED:
+            return TelemetryOutcome.FAILED
+
+        if status is RAGExecutionStatus.NO_EVIDENCE:
+            return TelemetryOutcome.SKIPPED
+
+        return TelemetryOutcome.COMPLETED
+
+    @staticmethod
+    def _log_telemetry_failure(operation: str) -> None:
+        """
+        Log telemetry integration failures without exception details.
+
+        The operation label is a fixed internal value. Exception messages,
+        application data, endpoint values, and credentials are excluded.
+
+        Logging is itself an optional observability dependency. A broken
+        logging handler must therefore never escape this failure boundary
+        and change the outcome of the RAG application operation.
+        """
+
+        try:
+            logger.warning(
+                "RAG telemetry operation failed: %s",
+                operation,
+            )
+        except Exception:  # noqa: BLE001, S110 - logging must be non-fatal
+            pass
 
     def _retrieve(
         self,

@@ -21,6 +21,13 @@ def test_default_settings_are_valid() -> None:
     assert settings.app_name == "PlugRAG"
     assert settings.log_level == "INFO"
 
+    # Observability defaults.
+    assert settings.observability_enabled is False
+    assert (
+        settings.otel_exporter_otlp_endpoint
+        == "http://localhost:4318"
+    )
+
     assert settings.llm_provider == "ollama"
     assert settings.llm_model == "qwen2.5:0.5b"
     assert settings.ollama_base_url == "http://localhost:11434"
@@ -50,6 +57,10 @@ def test_environment_variables_are_mapped_correctly() -> None:
             "APP_ENV": "production",
             "APP_NAME": "PlugRAG Production",
             "LOG_LEVEL": "WARNING",
+            "OBSERVABILITY_ENABLED": "true",
+            "OTEL_EXPORTER_OTLP_ENDPOINT": (
+                "https://otel.example.com:4318/collector"
+            ),
             "LLM_PROVIDER": "ollama",
             "LLM_MODEL": "qwen2.5:0.5b",
             "OLLAMA_BASE_URL": "http://localhost:11434",
@@ -74,6 +85,13 @@ def test_environment_variables_are_mapped_correctly() -> None:
     assert settings.app_env == "production"
     assert settings.app_name == "PlugRAG Production"
     assert settings.log_level == "WARNING"
+
+    assert settings.observability_enabled is True
+    assert (
+        settings.otel_exporter_otlp_endpoint
+        == "https://otel.example.com:4318/collector"
+    )
+
     assert settings.ollama_timeout_seconds == 90.0
     assert settings.embedding_dimensions == 384
     assert settings.embedding_device == "cpu"
@@ -89,6 +107,174 @@ def test_environment_variables_are_mapped_correctly() -> None:
         == "0123456789abcdef0123456789abcdef01234567"
     )
     assert settings.tokenizer_local_files_only is True
+
+
+# ---------------------------------------------------------------------------
+# Observability configuration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("true", True),
+        ("TRUE", True),
+        ("1", True),
+        ("yes", True),
+        ("on", True),
+        ("false", False),
+        ("FALSE", False),
+        ("0", False),
+        ("no", False),
+        ("off", False),
+    ],
+)
+def test_observability_enabled_environment_values_are_parsed(
+    value: str,
+    expected: bool,
+) -> None:
+    """Observability must use the same explicit boolean parsing policy."""
+
+    settings = Settings.from_env(
+        {"OBSERVABILITY_ENABLED": value}
+    )
+
+    assert settings.observability_enabled is expected
+
+
+def test_invalid_observability_enabled_environment_value_is_rejected() -> None:
+    """Unrecognized observability flags must fail configuration loading."""
+
+    with pytest.raises(
+        ValueError,
+        match="OBSERVABILITY_ENABLED must be one of",
+    ):
+        Settings.from_env(
+            {"OBSERVABILITY_ENABLED": "sometimes"}
+        )
+
+
+def test_observability_enabled_direct_value_must_be_boolean() -> None:
+    """Direct construction must not coerce strings into booleans."""
+
+    with pytest.raises(
+        TypeError,
+        match="observability_enabled must be a boolean",
+    ):
+        Settings(
+            observability_enabled="true"  # type: ignore[arg-type]
+        )
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://localhost:4318",
+        "https://localhost:4318",
+        "http://127.0.0.1:4318",
+        "https://otel.example.com:4318/v1/otlp",
+        "http://localhost:4318/custom/collector/path",
+        "http://[::1]:4318",
+    ],
+)
+def test_valid_otlp_endpoints_are_accepted(endpoint: str) -> None:
+    """Valid absolute HTTP(S) collector URLs should be accepted."""
+
+    settings = Settings(
+        otel_exporter_otlp_endpoint=endpoint
+    )
+
+    assert settings.otel_exporter_otlp_endpoint == endpoint
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "",
+        " ",
+        "localhost:4318",
+        "/collector",
+        "ftp://localhost:4318",
+        "file:///tmp/collector",
+        "http://",
+        "https://",
+        "http:///collector",
+        "http://localhost:invalid",
+        "http://localhost:70000",
+        "http://localhost:0",
+        "http://user:password@localhost:4318",
+        "http://localhost:4318?token=secret",
+        "http://localhost:4318#collector",
+        "http://[invalid-ipv6]:4318",
+    ],
+)
+def test_invalid_otlp_endpoints_are_rejected(endpoint: str) -> None:
+    """Malformed or unsafe collector endpoints must fail validation."""
+
+    with pytest.raises(ValueError):
+        Settings(
+            otel_exporter_otlp_endpoint=endpoint
+        )
+
+
+def test_non_string_otlp_endpoint_is_rejected() -> None:
+    """Endpoint configuration must retain its declared string type."""
+
+    with pytest.raises(
+        TypeError,
+        match="otel_exporter_otlp_endpoint must be a string",
+    ):
+        Settings(
+            otel_exporter_otlp_endpoint=4318  # type: ignore[arg-type]
+        )
+
+
+def test_otlp_endpoint_with_surrounding_whitespace_is_rejected() -> None:
+    """Configuration must not silently normalize padded endpoint values."""
+
+    with pytest.raises(
+        ValueError,
+        match="otel_exporter_otlp_endpoint must not contain surrounding whitespace",
+    ):
+        Settings(
+            otel_exporter_otlp_endpoint=" http://localhost:4318 "
+        )
+
+
+def test_otlp_endpoint_environment_value_is_used_when_supplied() -> None:
+    """A custom collector endpoint should override the default."""
+
+    endpoint = "https://collector.example.com:4318"
+
+    settings = Settings.from_env(
+        {"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint}
+    )
+
+    assert settings.otel_exporter_otlp_endpoint == endpoint
+
+
+def test_invalid_otlp_endpoint_from_environment_is_rejected() -> None:
+    """Environment configuration must pass the same URL validation."""
+
+    with pytest.raises(ValueError):
+        Settings.from_env(
+            {"OTEL_EXPORTER_OTLP_ENDPOINT": "ftp://localhost:4318"}
+        )
+
+
+def test_otlp_endpoint_is_validated_even_when_observability_is_disabled() -> None:
+    """Invalid dormant configuration must not remain silently accepted."""
+
+    with pytest.raises(ValueError):
+        Settings(
+            observability_enabled=False,
+            otel_exporter_otlp_endpoint="not-a-valid-endpoint",
+        )
+
+
+# ---------------------------------------------------------------------------
+# Tokenizer configuration
+# ---------------------------------------------------------------------------
 
 
 def test_empty_tokenizer_revision_environment_value_means_unpinned() -> None:
@@ -159,6 +345,11 @@ def test_whitespace_tokenizer_revision_environment_value_is_rejected() -> None:
         Settings.from_env({"TOKENIZER_REVISION": "   "})
 
 
+# ---------------------------------------------------------------------------
+# General environment parsing
+# ---------------------------------------------------------------------------
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -211,6 +402,11 @@ def test_invalid_integer_environment_values_are_rejected(
 def test_invalid_timeout_values_are_rejected(value: str) -> None:
     with pytest.raises(ValueError):
         Settings.from_env({"OLLAMA_TIMEOUT_SECONDS": value})
+
+
+# ---------------------------------------------------------------------------
+# Provider configuration
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -268,6 +464,11 @@ def test_provider_names_from_environment_are_normalized() -> None:
     assert settings.vector_store_provider == "qdrant"
 
 
+# ---------------------------------------------------------------------------
+# Chunking and retrieval configuration
+# ---------------------------------------------------------------------------
+
+
 def test_chunk_overlap_must_be_smaller_than_chunk_size() -> None:
     with pytest.raises(ValueError):
         Settings(chunk_size=500, chunk_overlap=500)
@@ -294,6 +495,11 @@ def test_positive_configuration_values_are_enforced(
 ) -> None:
     with pytest.raises(ValueError):
         Settings(**{field: value})
+
+
+# ---------------------------------------------------------------------------
+# Numeric validation
+# ---------------------------------------------------------------------------
 
 
 def test_boolean_timeout_is_rejected() -> None:
@@ -337,6 +543,11 @@ def test_non_finite_direct_timeout_values_are_rejected(
         Settings(ollama_timeout_seconds=value)
 
 
+# ---------------------------------------------------------------------------
+# Type validation
+# ---------------------------------------------------------------------------
+
+
 def test_non_string_environment_value_is_rejected() -> None:
     """Environment mappings must contain string values."""
 
@@ -367,6 +578,11 @@ def test_tokenizer_local_files_only_must_be_boolean() -> None:
         match="tokenizer_local_files_only must be a boolean",
     ):
         Settings(tokenizer_local_files_only="true")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# Immutability and side-effect guarantees
+# ---------------------------------------------------------------------------
 
 
 def test_settings_are_immutable() -> None:
