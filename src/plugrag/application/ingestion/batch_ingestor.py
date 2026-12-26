@@ -1,4 +1,3 @@
-
 """
 Batch document ingestion service.
 
@@ -65,7 +64,9 @@ class BatchIngestor:
         duplicate_policy: DuplicatePolicy = DuplicatePolicy.SKIP_DUPLICATES,
     ) -> None:
         self.registry = registry
-        self.discovery = discovery or FileDiscovery()
+        self.discovery = (
+            discovery if discovery is not None else FileDiscovery()
+        )
         self.duplicate_policy = DuplicatePolicy(duplicate_policy)
 
     def ingest(self, source: str | Path) -> BatchIngestionResult:

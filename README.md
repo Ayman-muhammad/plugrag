@@ -1254,11 +1254,11 @@ The latest full regression result supplied for this development state:
 
 | Check | Result |
 |---|---|
-| Full pytest suite | 1,997 passed |
+| Full pytest suite | 2,166 passed |
 | Ruff | Passed |
 | `git diff --check` | Passed |
 
-The test suite completed in approximately 161 seconds.
+The test suite completed in 112.21 seconds.
 
 This is a reported development validation result, not a guarantee that every future checkout, platform, or environment will reproduce the same result.
 
@@ -1381,6 +1381,8 @@ PlugRAG includes controls intended to make local execution predictable and reduc
 - **Fail-closed startup:** An absent or inconsistent model manifest prevents normal startup.
 - **Sanitized errors:** The public API does not expose raw provider exceptions or internal infrastructure diagnostics.
 - **Telemetry data minimization:** Instrumentation avoids recording prompts, document content, retrieved evidence, generated answers, and raw exception messages.
+- **Request-body limit:** The API rejects request bodies larger than 1 MiB at the ASGI boundary. The limit is enforced against the actual received body, not only the `Content-Length` header.
+- **Bounded ingestion:** File discovery and document loaders enforce resource limits to constrain file counts, directory depth, file sizes, records, pages, XML nesting, and archive expansion.
 - **Local network binding:** The Compose configuration publishes the API on `127.0.0.1:18001`.
 
 ### Outstanding security and operational work

@@ -1,4 +1,3 @@
-
 """
 Microsoft PowerPoint PPTX document loader.
 
@@ -12,6 +11,7 @@ Slide metadata preserves the original slide position and title.
 from __future__ import annotations
 
 from pathlib import Path
+from zipfile import BadZipFile
 
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
@@ -23,6 +23,7 @@ from plugrag.domain.models import Document
 from plugrag.infrastructure.loaders._utils import (
     create_document,
     validate_source_file,
+    validate_zip_archive,
 )
 
 
@@ -53,6 +54,14 @@ class PPTXLoader:
             file_path,
             self.SUPPORTED_EXTENSIONS,
         )
+
+        try:
+            validate_zip_archive(path)
+        except BadZipFile as exc:
+            raise ValueError(
+                f"Unable to read PPTX presentation '{path.name}'. "
+                "The file may be corrupted, encrypted, or invalid."
+            ) from exc
 
         try:
             presentation = Presentation(str(path))

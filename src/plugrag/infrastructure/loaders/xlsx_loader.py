@@ -1,4 +1,3 @@
-
 """
 XLSX document loader for PlugRAG.
 
@@ -17,6 +16,7 @@ Design guarantees:
     - Preserves formulas as formula expressions; it does not calculate them.
     - Converts date and time values into JSON-compatible ISO strings.
     - Enforces configurable file-size and record-count limits.
+    - Validates ZIP archive resource limits before workbook parsing.
     - Closes the workbook after extraction, including on failure.
 
 The loader deliberately does not infer business-specific data types.
@@ -40,6 +40,7 @@ from plugrag.domain.models import Document
 from plugrag.infrastructure.loaders._utils import (
     create_document,
     validate_source_file,
+    validate_zip_archive,
 )
 
 
@@ -128,6 +129,11 @@ class XLSXLoader:
         workbook = None
 
         try:
+            validate_zip_archive(
+                path,
+                max_archive_size_bytes=self.max_file_size_bytes,
+            )
+
             workbook = load_workbook(
                 filename=path,
                 read_only=True,

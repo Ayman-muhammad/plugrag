@@ -1,4 +1,3 @@
-
 """
 Microsoft Word DOCX document loader.
 
@@ -11,6 +10,7 @@ One DOCX file produces one domain Document.
 from __future__ import annotations
 
 from pathlib import Path
+from zipfile import BadZipFile
 
 from docx import Document as WordDocument
 from docx.table import Table
@@ -20,6 +20,7 @@ from plugrag.domain.models import Document
 from plugrag.infrastructure.loaders._utils import (
     create_document,
     validate_source_file,
+    validate_zip_archive,
 )
 
 
@@ -50,6 +51,14 @@ class DOCXLoader:
             file_path,
             self.SUPPORTED_EXTENSIONS,
         )
+
+        try:
+            validate_zip_archive(path)
+        except BadZipFile as exc:
+            raise ValueError(
+                f"Unable to read DOCX document '{path.name}'. "
+                "The file may be corrupted, encrypted, or invalid."
+            ) from exc
 
         try:
             word_document = WordDocument(str(path))

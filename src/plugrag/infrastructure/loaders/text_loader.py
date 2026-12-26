@@ -1,4 +1,3 @@
-
 """
 Plain text document loader.
 
@@ -11,9 +10,14 @@ from pathlib import Path
 
 from plugrag.domain.models import Document
 from plugrag.infrastructure.loaders._utils import (
+    DEFAULT_MAX_TEXT_FILE_SIZE_BYTES,
     create_document,
+    validate_file_size,
+    validate_positive_limit,
     validate_source_file,
 )
+
+DEFAULT_MAX_FILE_SIZE_BYTES = DEFAULT_MAX_TEXT_FILE_SIZE_BYTES
 
 
 class TextFileLoader:
@@ -21,22 +25,29 @@ class TextFileLoader:
 
     SUPPORTED_EXTENSIONS = (".txt",)
 
+    def __init__(
+        self,
+        *,
+        max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
+    ) -> None:
+        validate_positive_limit(
+            max_file_size_bytes,
+            name="max_file_size_bytes",
+        )
+        self.max_file_size_bytes = max_file_size_bytes
+
     def load(self, file_path: Path) -> list[Document]:
-        """
-        Load a plain text file.
-
-        Returns:
-            A list containing one normalized Document.
-
-        Raises:
-            FileNotFoundError: If the file does not exist.
-            ValueError: If the file is invalid, empty, or unreadable
-                as UTF-8.
-        """
+        """Load a plain text file."""
 
         path = validate_source_file(
             file_path,
             self.SUPPORTED_EXTENSIONS,
+        )
+
+        validate_file_size(
+            path,
+            max_file_size_bytes=self.max_file_size_bytes,
+            format_name="Text",
         )
 
         try:

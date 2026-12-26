@@ -1,4 +1,3 @@
-
 """
 PDF document loader.
 
@@ -21,11 +20,43 @@ from plugrag.infrastructure.loaders._utils import (
     validate_source_file,
 )
 
+DEFAULT_MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024
+DEFAULT_MAX_PAGES = 10_000
+
+
+def _validate_positive_limit(
+    value: int,
+    *,
+    name: str,
+) -> None:
+    """Validate a positive integer resource limit."""
+
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer.")
+
 
 class PDFLoader:
     """Extract text from PDF documents, one Document per page."""
 
     SUPPORTED_EXTENSIONS = (".pdf",)
+
+    def __init__(
+        self,
+        *,
+        max_file_size_bytes: int = DEFAULT_MAX_FILE_SIZE_BYTES,
+        max_pages: int = DEFAULT_MAX_PAGES,
+    ) -> None:
+        _validate_positive_limit(
+            max_file_size_bytes,
+            name="max_file_size_bytes",
+        )
+        _validate_positive_limit(
+            max_pages,
+            name="max_pages",
+        )
+
+        self.max_file_size_bytes = max_file_size_bytes
+        self.max_pages = max_pages
 
     def load(self, file_path: Path) -> list[Document]:
         """
@@ -37,13 +68,28 @@ class PDFLoader:
         Raises:
             FileNotFoundError: If the PDF does not exist.
             ValueError: If the PDF is invalid, encrypted, unreadable,
-                or contains no extractable text.
+                exceeds configured resource limits, or contains no
+                extractable text.
         """
 
         path = validate_source_file(
             file_path,
             self.SUPPORTED_EXTENSIONS,
         )
+
+        # Reject oversized files before initializing the PDF parser.
+        try:
+            file_size = path.stat().st_size
+        except OSError as exc:
+            raise ValueError(
+                f"Unable to read PDF: {path.name}"
+            ) from exc
+
+        if file_size > self.max_file_size_bytes:
+            raise ValueError(
+                f"PDF '{path.name}' exceeds the maximum allowed "
+                f"size of {self.max_file_size_bytes} bytes."
+            )
 
         try:
             reader = PdfReader(str(path), strict=True)
@@ -53,7 +99,15 @@ class PDFLoader:
                     f"Encrypted PDF is not supported: {path.name}"
                 )
 
+            # Check the page count before extracting any page content.
             total_pages = len(reader.pages)
+
+            if total_pages > self.max_pages:
+                raise ValueError(
+                    f"PDF '{path.name}' contains {total_pages} pages, "
+                    f"exceeding the maximum of {self.max_pages}."
+                )
+
             documents: list[Document] = []
 
             for page_index, page in enumerate(reader.pages):

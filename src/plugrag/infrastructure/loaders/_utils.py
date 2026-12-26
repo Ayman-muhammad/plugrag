@@ -1,17 +1,38 @@
-
 """
 Shared utilities for document loader implementations.
 
-This module centralizes common file validation and Document creation
-so individual loaders can focus on format-specific extraction.
+This module centralizes common file validation, resource-limit validation,
+ZIP archive safety checks, and Document creation so individual loaders
+can focus on format-specific extraction.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 from pathlib import Path
+from zipfile import ZipFile
 
 from plugrag.domain.models import Document
+
+DEFAULT_MAX_TEXT_FILE_SIZE_BYTES = 50 * 1024 * 1024
+
+DEFAULT_MAX_ARCHIVE_SIZE_BYTES = 100 * 1024 * 1024
+DEFAULT_MAX_ARCHIVE_ENTRIES = 10_000
+DEFAULT_MAX_UNCOMPRESSED_SIZE_BYTES = 500 * 1024 * 1024
+DEFAULT_MAX_ARCHIVE_ENTRY_SIZE_BYTES = 100 * 1024 * 1024
+DEFAULT_MAX_COMPRESSION_RATIO = 200.0
+
+
+def validate_positive_limit(
+    value: int,
+    *,
+    name: str,
+) -> None:
+    """Validate a positive integer resource limit."""
+
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer.")
 
 
 def validate_source_file(
@@ -53,6 +74,158 @@ def validate_source_file(
         )
 
     return path
+
+
+def validate_file_size(
+    file_path: Path,
+    *,
+    max_file_size_bytes: int,
+    format_name: str,
+) -> int:
+    """
+    Validate a source file's size before reading or parsing it.
+
+    Returns:
+        The source file size in bytes.
+
+    Raises:
+        ValueError: If the configured limit is invalid, the file cannot
+            be inspected, or the file exceeds the configured limit.
+    """
+
+    validate_positive_limit(
+        max_file_size_bytes,
+        name="max_file_size_bytes",
+    )
+
+    path = Path(file_path)
+
+    try:
+        file_size = path.stat().st_size
+    except OSError as exc:
+        raise ValueError(
+            f"Unable to read {format_name} file '{path.name}'."
+        ) from exc
+
+    if file_size > max_file_size_bytes:
+        raise ValueError(
+            f"{format_name} file '{path.name}' exceeds the maximum "
+            f"allowed size of {max_file_size_bytes} bytes."
+        )
+
+    return file_size
+
+
+def validate_zip_archive(
+    file_path: Path,
+    *,
+    max_archive_size_bytes: int = DEFAULT_MAX_ARCHIVE_SIZE_BYTES,
+    max_entries: int = DEFAULT_MAX_ARCHIVE_ENTRIES,
+    max_total_uncompressed_size_bytes: int = (
+        DEFAULT_MAX_UNCOMPRESSED_SIZE_BYTES
+    ),
+    max_entry_size_bytes: int = DEFAULT_MAX_ARCHIVE_ENTRY_SIZE_BYTES,
+    max_compression_ratio: float = DEFAULT_MAX_COMPRESSION_RATIO,
+) -> None:
+    """
+    Validate ZIP archive metadata against resource-exhaustion limits.
+
+    The function inspects the central directory only. It does not extract
+    or decompress archive entries.
+    """
+
+    integer_limits = {
+        "max_archive_size_bytes": max_archive_size_bytes,
+        "max_entries": max_entries,
+        "max_total_uncompressed_size_bytes": (
+            max_total_uncompressed_size_bytes
+        ),
+        "max_entry_size_bytes": max_entry_size_bytes,
+    }
+
+    for name, value in integer_limits.items():
+        validate_positive_limit(value, name=name)
+
+    if (
+        isinstance(max_compression_ratio, bool)
+        or not isinstance(max_compression_ratio, (int, float))
+        or not math.isfinite(max_compression_ratio)
+        or max_compression_ratio <= 0
+    ):
+        raise ValueError(
+            "max_compression_ratio must be a positive finite number."
+        )
+
+    path = Path(file_path)
+
+    try:
+        archive_size = path.stat().st_size
+    except OSError as exc:
+        raise ValueError(
+            f"Unable to inspect archive '{path.name}'."
+        ) from exc
+
+    if archive_size > max_archive_size_bytes:
+        raise ValueError(
+            f"Archive '{path.name}' is {archive_size} bytes; "
+            f"the maximum permitted size is "
+            f"{max_archive_size_bytes} bytes."
+        )
+
+    with ZipFile(path) as archive:
+        entries = archive.infolist()
+
+        if len(entries) > max_entries:
+            raise ValueError(
+                f"Archive '{path.name}' contains {len(entries)} entries; "
+                f"the maximum permitted count is {max_entries}."
+            )
+
+        total_uncompressed_size = 0
+
+        for entry in entries:
+            if entry.flag_bits & 0x1:
+                raise ValueError(
+                    f"Archive '{path.name}' contains an encrypted entry."
+                )
+
+            if entry.file_size > max_entry_size_bytes:
+                raise ValueError(
+                    f"Archive '{path.name}' contains an entry larger than "
+                    f"the maximum permitted size of "
+                    f"{max_entry_size_bytes} bytes."
+                )
+
+            total_uncompressed_size += entry.file_size
+
+            if (
+                total_uncompressed_size
+                > max_total_uncompressed_size_bytes
+            ):
+                raise ValueError(
+                    f"Archive '{path.name}' exceeds the maximum total "
+                    f"uncompressed size of "
+                    f"{max_total_uncompressed_size_bytes} bytes."
+                )
+
+            if entry.file_size > 0:
+                if entry.compress_size == 0:
+                    raise ValueError(
+                        f"Archive '{path.name}' contains an entry with "
+                        "an invalid compression ratio."
+                    )
+
+                compression_ratio = (
+                    entry.file_size / entry.compress_size
+                )
+
+                if compression_ratio > max_compression_ratio:
+                    raise ValueError(
+                        f"Archive '{path.name}' contains an entry with "
+                        f"compression ratio {compression_ratio:.2f}:1; "
+                        f"the maximum permitted ratio is "
+                        f"{max_compression_ratio}:1."
+                    )
 
 
 def create_document(

@@ -1,5 +1,4 @@
-
-"""Tests for deterministic file discovery."""
+"""Tests for bounded, deterministic file discovery."""
 
 from pathlib import Path
 
@@ -47,7 +46,9 @@ def test_discover_recursively_finds_files(tmp_path: Path) -> None:
     assert nested_file in result
 
 
-def test_non_recursive_discovery_ignores_nested_files(tmp_path: Path) -> None:
+def test_non_recursive_discovery_ignores_nested_files(
+    tmp_path: Path,
+) -> None:
     nested = tmp_path / "nested"
     nested.mkdir()
 
@@ -95,8 +96,100 @@ def test_missing_source_raises_file_not_found(tmp_path: Path) -> None:
 
 
 def test_source_must_be_a_file_or_directory(tmp_path: Path) -> None:
-    # A regular file and a directory are the two supported source types.
-    # This test verifies the directory case is accepted.
     result = FileDiscovery().discover(tmp_path)
 
     assert result == []
+
+
+def test_discovery_accepts_exact_file_limit(tmp_path: Path) -> None:
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+
+    first.write_text("first", encoding="utf-8")
+    second.write_text("second", encoding="utf-8")
+
+    result = FileDiscovery(max_files=2).discover(tmp_path)
+
+    assert result == [first, second]
+
+
+def test_discovery_rejects_file_count_over_limit(
+    tmp_path: Path,
+) -> None:
+    for name in ("first.txt", "second.txt", "third.txt"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="maximum file count of 2"):
+        FileDiscovery(max_files=2).discover(tmp_path)
+
+
+def test_discovery_accepts_exact_directory_depth(
+    tmp_path: Path,
+) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+
+    source = nested / "document.txt"
+    source.write_text("nested", encoding="utf-8")
+
+    result = FileDiscovery(max_depth=1).discover(tmp_path)
+
+    assert result == [source]
+
+
+def test_discovery_rejects_directory_depth_over_limit(
+    tmp_path: Path,
+) -> None:
+    nested = tmp_path / "nested" / "deeper"
+    nested.mkdir(parents=True)
+
+    (nested / "document.txt").write_text(
+        "too deep",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="maximum directory depth of 1"):
+        FileDiscovery(max_depth=1).discover(tmp_path)
+
+
+def test_zero_directory_depth_allows_root_files(
+    tmp_path: Path,
+) -> None:
+    root_file = tmp_path / "root.txt"
+    root_file.write_text("root", encoding="utf-8")
+
+    result = FileDiscovery(max_depth=0).discover(tmp_path)
+
+    assert result == [root_file]
+
+
+def test_root_file_is_discovered_with_maximum_file_limit_of_one(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "document.txt"
+    source.write_text("content", encoding="utf-8")
+
+    result = FileDiscovery(max_files=1).discover(source)
+
+    assert result == [source]
+
+
+@pytest.mark.parametrize(
+    ("argument", "value", "message"),
+    [
+        ("max_files", 0, "positive integer"),
+        ("max_files", -1, "positive integer"),
+        ("max_files", True, "positive integer"),
+        ("max_files", 1.5, "positive integer"),
+        ("max_depth", -1, "non-negative integer"),
+        ("max_depth", True, "non-negative integer"),
+        ("max_depth", 1.5, "non-negative integer"),
+    ],
+)
+def test_discovery_rejects_invalid_limits(
+    argument: str,
+    value: object,
+    message: str,
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        FileDiscovery(**{argument: value})

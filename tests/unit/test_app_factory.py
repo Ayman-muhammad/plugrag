@@ -24,7 +24,10 @@ from fastapi import FastAPI
 
 import plugrag.bootstrap.app as app_module
 import plugrag.observability.opentelemetry.manager as manager_module
-from plugrag.api.middleware import RequestCorrelationMiddleware
+from plugrag.api.middleware import (
+    RequestBodyLimitMiddleware,
+    RequestCorrelationMiddleware,
+)
 from plugrag.config.settings import Settings
 from plugrag.observability.noop_telemetry import NoOpTelemetry
 
@@ -158,8 +161,13 @@ def test_create_app_registers_expected_api_routes() -> None:
     assert "post" in openapi_paths["/v1/rag/query"]
 
 
-def test_create_app_registers_request_correlation_middleware() -> None:
-    """Every application instance must register correlation middleware."""
+def test_create_app_registers_request_boundary_middleware_in_correct_order() -> None:
+    """
+    Both request-boundary middleware layers must be registered.
+
+    Correlation middleware must be outermost so that rejected requests,
+    including HTTP 413 responses, receive an X-Request-ID header.
+    """
 
     app = app_module.create_app(make_settings())
 
@@ -169,6 +177,16 @@ def test_create_app_registers_request_correlation_middleware() -> None:
     ]
 
     assert RequestCorrelationMiddleware in registered_middleware
+    assert RequestBodyLimitMiddleware in registered_middleware
+
+    correlation_index = registered_middleware.index(
+        RequestCorrelationMiddleware
+    )
+    body_limit_index = registered_middleware.index(
+        RequestBodyLimitMiddleware
+    )
+
+    assert correlation_index < body_limit_index
 
 
 def test_explicit_settings_are_used_without_environment_resolution(

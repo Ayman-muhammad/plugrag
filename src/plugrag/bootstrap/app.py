@@ -16,8 +16,11 @@ The application container retains ownership of its infrastructure
 resources and does not shut down the telemetry manager.
 
 Logging configuration is established at application creation using
-validated application settings. Request correlation is established
-at the ASGI boundary through pure ASGI middleware.
+validated application settings.
+
+Request bodies are bounded at the ASGI boundary before reaching FastAPI.
+Request correlation remains outermost so rejected requests receive the
+same correlation response header as accepted requests.
 """
 
 from __future__ import annotations
@@ -29,7 +32,10 @@ from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
-from plugrag.api.middleware import RequestCorrelationMiddleware
+from plugrag.api.middleware import (
+    RequestBodyLimitMiddleware,
+    RequestCorrelationMiddleware,
+)
 from plugrag.api.router import router as api_router
 from plugrag.config.settings import Settings
 from plugrag.infrastructure.model_provisioning.manifest import (
@@ -176,10 +182,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     OpenTelemetry manager is initialized during startup. Otherwise,
     the application injects a dependency-free NoOpTelemetry instance.
 
-    Request correlation middleware is registered at the ASGI boundary.
-    It establishes a request-scoped correlation identifier, propagates
-    it through the observability context, and returns it in response
-    headers.
+    Request bodies are limited by RequestBodyLimitMiddleware.
+    RequestCorrelationMiddleware remains outermost in the middleware
+    stack so every HTTP response carries its effective request ID.
     """
 
     resolved_settings = settings if settings is not None else Settings.from_env()
@@ -302,8 +307,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(api_router)
 
-    # Register pure ASGI middleware. It does not construct services,
-    # inspect request bodies, or change application lifecycle ownership.
+    # Starlette places the most recently added middleware outermost.
+    # Register the body limiter first so correlation wraps it and adds
+    # X-Request-ID even when the body limiter returns HTTP 413 directly.
+    app.add_middleware(RequestBodyLimitMiddleware)
     app.add_middleware(RequestCorrelationMiddleware)
 
     return app
