@@ -7,9 +7,9 @@ Infrastructure construction is deferred until application startup.
 Importing this module must not eagerly load embedding models, tokenizer
 libraries, OpenTelemetry SDK packages, or other heavyweight dependencies.
 
-Application readiness is published only after successful telemetry
-initialization, container construction, and dependency publication.
-Readiness is revoked before shutdown begins.
+Application readiness is published only after successful model manifest
+resolution, telemetry initialization, container construction, and
+dependency publication. Readiness is revoked before shutdown begins.
 
 The application lifespan owns the telemetry manager lifecycle.
 The application container retains ownership of its infrastructure
@@ -32,6 +32,9 @@ from fastapi import FastAPI
 from plugrag.api.middleware import RequestCorrelationMiddleware
 from plugrag.api.router import router as api_router
 from plugrag.config.settings import Settings
+from plugrag.infrastructure.model_provisioning.manifest import (
+    resolve_runtime_settings,
+)
 from plugrag.observability.logging_config import configure_logging
 from plugrag.observability.noop_telemetry import NoOpTelemetry
 
@@ -122,7 +125,9 @@ def _cleanup_lifecycle_resources(
             _log_cleanup_failure(
                 "Failed to close the application container."
             )
-            first_error = exc
+
+            if first_error is None:
+                first_error = exc
 
     if telemetry_manager is not None:
         try:
@@ -191,10 +196,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Startup ordering is intentional:
 
         1. Establish a fail-closed readiness state.
-        2. Initialize optional telemetry.
-        3. Construct the application container with telemetry.
-        4. Publish all application dependencies.
-        5. Mark the application ready.
+        2. Resolve and validate the immutable model manifest.
+        3. Initialize optional telemetry.
+        4. Construct the application container with resolved settings.
+        5. Publish all application dependencies.
+        6. Mark the application ready.
 
         If startup or runtime execution fails, previously acquired
         application-owned resources are released before the original
@@ -212,7 +218,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         telemetry: Telemetry = NoOpTelemetry()
 
         try:
-            if resolved_settings.observability_enabled:
+            # Resolve the authoritative model manifest before acquiring
+            # application resources or importing model adapter libraries.
+            # Missing, malformed, or mismatched manifests fail startup closed.
+            runtime_settings = resolve_runtime_settings(resolved_settings)
+
+            if runtime_settings.observability_enabled:
                 # Import the manager only when observability is enabled.
                 # Its OpenTelemetry SDK and exporter dependencies are
                 # themselves loaded lazily by manager.initialize().
@@ -221,9 +232,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
 
                 telemetry_manager = OpenTelemetryManager(
-                    service_name=resolved_settings.app_name,
+                    service_name=runtime_settings.app_name,
                     otlp_endpoint=(
-                        resolved_settings.otel_exporter_otlp_endpoint
+                        runtime_settings.otel_exporter_otlp_endpoint
                     ),
                 )
 
@@ -233,7 +244,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # The container receives the selected telemetry implementation.
             # Its own lifecycle remains limited to infrastructure resources.
             container = build_container(
-                resolved_settings,
+                runtime_settings,
                 telemetry=telemetry,
             )
 

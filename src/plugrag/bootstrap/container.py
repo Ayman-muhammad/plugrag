@@ -197,9 +197,13 @@ def build_container(
     # ------------------------------------------------------------------
 
     # SentenceTransformer loads its model during construction.
+    # Local-only resolution is the default deployment policy. The model
+    # must already exist in the configured Hugging Face cache.
     embedder = SentenceTransformerEmbedder(
         model_name=settings.embedding_model,
         device=settings.embedding_device,
+        revision=settings.embedding_revision,
+        local_files_only=settings.embedding_local_files_only,
     )
 
     # Read the dimension from model metadata. Never infer it by
@@ -276,47 +280,43 @@ def build_container(
         # 5. Application services
         # --------------------------------------------------------------
 
+        # The vector retrieval service needs the same embedding adapter
+        # used by RAG orchestration so it can embed incoming search queries.
         vector_store_service = VectorStoreService(
             vector_store=vector_store,
             embedder=embedder,
             model_name=settings.embedding_model,
         )
 
+        # Context policy is a separate orchestration dependency.
+        context_assembly_policy = ContextAssemblyPolicy(
+            max_tokens=settings.context_max_tokens,
+        )
+
+        # ContextAssemblyService owns token-counting and context assembly.
+        # It does not own or receive the orchestration policy.
         context_assembly_service = ContextAssemblyService(
             token_counter=token_counter,
         )
 
-        context_policy = ContextAssemblyPolicy(
-            max_tokens=settings.context_max_tokens,
-        )
-
         prompt_construction_service = PromptConstructionService()
 
-        # Preserve the existing constructor contract when telemetry
-        # is omitted. This keeps direct container callers and existing
-        # composition tests backward-compatible.
-        orchestration_dependencies = {
-            "retrieval_service": vector_store_service,
-            "context_assembly_service": context_assembly_service,
-            "context_policy": context_policy,
-            "prompt_construction_service": prompt_construction_service,
-            "prompt_template": GROUNDED_QA_PROMPT,
-            "generation_provider": generation_provider,
-        }
+        # The orchestration service receives the context policy separately
+        # from the context assembly service.
+        rag_orchestration_service = RAGOrchestrationService(
+            retrieval_service=vector_store_service,
+            context_assembly_service=context_assembly_service,
+            context_policy=context_assembly_policy,
+            prompt_construction_service=prompt_construction_service,
+            prompt_template=GROUNDED_QA_PROMPT,
+            generation_provider=generation_provider,
+            telemetry=telemetry,
+        )
 
-        if telemetry is None:
-            rag_orchestration_service = RAGOrchestrationService(
-                **orchestration_dependencies,
-            )
-        else:
-            rag_orchestration_service = RAGOrchestrationService(
-                **orchestration_dependencies,
-                telemetry=telemetry,
-            )
+        # --------------------------------------------------------------
+        # 6. Ownership transfer
+        # --------------------------------------------------------------
 
-        # Ownership transfers to the container only after every
-        # application dependency and the diagnostic coordinator have
-        # been constructed successfully.
         return PlugRAGContainer(
             settings=settings,
             embedder=embedder,
@@ -329,14 +329,13 @@ def build_container(
             dependency_diagnostics=dependency_diagnostics,
         )
 
-    except BaseException:
-        # If ownership was not transferred to a returned container,
-        # release the Qdrant resource created during this attempt.
+    except Exception:
+        # If Qdrant was initialized, construction still owns it.
+        # Close it before propagating the original failure.
         #
-        # BaseException is deliberately suppressed only around cleanup.
-        # This prevents a cleanup-time KeyboardInterrupt or SystemExit
-        # from replacing the original exception that caused startup
-        # to fail. The bare raise below preserves the original exception.
+        # BaseException is intentional here: cleanup must not allow
+        # KeyboardInterrupt or SystemExit from close() to replace the
+        # original construction exception already being propagated.
         if vector_store is not None:
             with suppress(BaseException):
                 vector_store.close()

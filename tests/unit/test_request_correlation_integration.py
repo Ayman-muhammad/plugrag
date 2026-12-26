@@ -67,6 +67,19 @@ class HandlerSnapshot:
         handler.filters[:] = self.filters
 
 
+@pytest.fixture(autouse=True)
+def bypass_model_manifest_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep correlation tests independent of external model provisioning."""
+
+    monkeypatch.setattr(
+        app_module,
+        "resolve_runtime_settings",
+        lambda settings: settings,
+    )
+
+
 @pytest.fixture
 def isolated_plugrag_logger() -> Iterator[None]:
     """
@@ -234,7 +247,7 @@ def _make_test_application(
 
     Container construction is replaced with a lightweight test double.
     The replacement accepts the telemetry keyword used by the production
-    application factory, keeping the mock compatible with its interface.
+    application, keeping the mock compatible with its interface.
     """
 
     container = MagicMock(name="PlugRAGIntegrationContainer")

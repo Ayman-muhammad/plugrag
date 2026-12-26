@@ -9,6 +9,9 @@ Container construction is mocked so the tests do not require:
     - Cached Hugging Face tokenizers.
     - A running Ollama server.
     - Qdrant initialization or persistent storage.
+
+Model-manifest resolution is bypassed because manifest enforcement
+has dedicated tests. These tests focus on readiness and lifecycle.
 """
 
 from __future__ import annotations
@@ -20,6 +23,19 @@ from fastapi.testclient import TestClient
 
 import plugrag.bootstrap.app as app_module
 from plugrag.config.settings import Settings
+
+
+@pytest.fixture(autouse=True)
+def bypass_model_manifest_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep readiness tests independent of the local model cache."""
+
+    monkeypatch.setattr(
+        app_module,
+        "resolve_runtime_settings",
+        lambda settings: settings,
+    )
 
 
 def make_container() -> MagicMock:
@@ -63,7 +79,10 @@ def test_readiness_becomes_healthy_after_successful_startup(
         build.assert_called_once()
 
         assert app.state.container is container
-        assert app.state.rag_orchestration_service is container.rag_orchestration_service
+        assert (
+            app.state.rag_orchestration_service
+            is container.rag_orchestration_service
+        )
         assert app.state.retrieval_top_k == 7
         assert app.state.is_ready is True
 
@@ -108,7 +127,9 @@ def test_readiness_remains_false_when_container_construction_fails(
 ) -> None:
     """Failed startup must never advertise the application as ready."""
 
-    build = MagicMock(side_effect=RuntimeError("Container initialization failed"))
+    build = MagicMock(
+        side_effect=RuntimeError("Container initialization failed")
+    )
     monkeypatch.setattr(app_module, "build_container", build)
 
     app = app_module.create_app(Settings())

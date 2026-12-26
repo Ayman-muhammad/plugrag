@@ -1,0 +1,71 @@
+
+services:
+  api:
+    image: plugrag-api:0.1.0
+
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    container_name: plugrag-api
+    restart: unless-stopped
+    init: true
+
+    env_file:
+      - .env
+
+    environment:
+      APP_ENV: development
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      QDRANT_PERSIST_DIRECTORY: /app/data/qdrant
+      HF_HOME: /app/model-cache
+      HF_HUB_CACHE: /app/model-cache/hub
+      HF_HUB_OFFLINE: "1"
+      TRANSFORMERS_OFFLINE: "1"
+
+    ports:
+      - "127.0.0.1:18001:8000"
+
+    volumes:
+      - qdrant-data:/app/data/qdrant
+      - model-cache:/app/model-cache
+
+    stop_grace_period: 30s
+
+  model-provisioner:
+    image: plugrag-api:0.1.0
+
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    profiles:
+      - provision
+
+    init: true
+
+    env_file:
+      - .env
+
+    environment:
+      HF_HOME: /app/model-cache
+      HF_HUB_CACHE: /app/model-cache/hub
+      HF_HUB_OFFLINE: "0"
+      TRANSFORMERS_OFFLINE: "0"
+
+    volumes:
+      - model-cache:/app/model-cache
+
+    command:
+      - python
+      - -m
+      - plugrag.infrastructure.model_provisioning
+
+    restart: "no"
+
+volumes:
+  qdrant-data:
+    name: plugrag-qdrant
+
+  model-cache:
+    name: plugrag-model-cache

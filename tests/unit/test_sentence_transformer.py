@@ -1,5 +1,8 @@
 """Tests for the Sentence Transformers embedding adapter."""
 
+from importlib import import_module
+from unittest.mock import MagicMock
+
 import numpy as np
 import pytest
 import torch
@@ -10,6 +13,10 @@ from plugrag.domain.exceptions import (
 )
 from plugrag.infrastructure.embeddings.sentence_transformer import (
     SentenceTransformerEmbedder,
+)
+
+sentence_transformer_module = import_module(
+    "plugrag.infrastructure.embeddings.sentence_transformer"
 )
 
 
@@ -35,6 +42,11 @@ class FakeEmbeddingModel:
     def get_sentence_embedding_dimension(self):
         """Expose the same dimension metadata as SentenceTransformer."""
         return 3
+
+
+# ----------------------------------------------------------------------
+# Embedding behavior
+# ----------------------------------------------------------------------
 
 
 def test_embed_returns_one_vector_per_text():
@@ -110,6 +122,240 @@ def test_invalid_output_shape_raises_value_error():
 
     with pytest.raises(ValueError):
         embedder.embed(["First sentence"])
+
+
+# ----------------------------------------------------------------------
+# Model-loading configuration
+# ----------------------------------------------------------------------
+
+
+def test_model_loading_defaults_to_local_files_only(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Model loading must not download files by default."""
+
+    fake_model = FakeEmbeddingModel()
+    loader = MagicMock(return_value=fake_model)
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    embedder = SentenceTransformerEmbedder()
+
+    loader.assert_called_once_with(
+        "BAAI/bge-small-en-v1.5",
+        local_files_only=True,
+    )
+
+    assert embedder._model is fake_model
+    assert embedder.model_name == "BAAI/bge-small-en-v1.5"
+    assert embedder.revision is None
+    assert embedder.local_files_only is True
+
+
+def test_model_loading_forwards_revision(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An explicitly configured model revision must reach the loader."""
+
+    revision = "abcdef0123456789abcdef0123456789abcdef01"
+    loader = MagicMock(return_value=FakeEmbeddingModel())
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    SentenceTransformerEmbedder(revision=revision)
+
+    loader.assert_called_once_with(
+        "BAAI/bge-small-en-v1.5",
+        local_files_only=True,
+        revision=revision,
+    )
+
+
+def test_model_loading_forwards_device(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An explicitly configured execution device must reach the loader."""
+
+    loader = MagicMock(return_value=FakeEmbeddingModel())
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    SentenceTransformerEmbedder(device="cpu")
+
+    loader.assert_called_once_with(
+        "BAAI/bge-small-en-v1.5",
+        local_files_only=True,
+        device="cpu",
+    )
+
+
+def test_model_loading_forwards_all_explicit_options(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Forward model identity, revision, device, and loading policy."""
+
+    model_name = "BAAI/bge-small-en-v1.5"
+    revision = "abcdef0123456789abcdef0123456789abcdef01"
+    loader = MagicMock(return_value=FakeEmbeddingModel())
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    SentenceTransformerEmbedder(
+        model_name=model_name,
+        device="cpu",
+        revision=revision,
+        local_files_only=False,
+    )
+
+    loader.assert_called_once_with(
+        model_name,
+        local_files_only=False,
+        device="cpu",
+        revision=revision,
+    )
+
+
+def test_model_loading_can_explicitly_disable_local_only_mode(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """An explicit override must be forwarded without being ignored."""
+
+    loader = MagicMock(return_value=FakeEmbeddingModel())
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    embedder = SentenceTransformerEmbedder(
+        local_files_only=False,
+    )
+
+    loader.assert_called_once_with(
+        "BAAI/bge-small-en-v1.5",
+        local_files_only=False,
+    )
+
+    assert embedder.local_files_only is False
+
+
+def test_injected_model_bypasses_real_model_loader(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Dependency injection must not initialize a real model."""
+
+    fake_model = FakeEmbeddingModel()
+    loader = MagicMock()
+
+    monkeypatch.setattr(
+        sentence_transformer_module,
+        "SentenceTransformer",
+        loader,
+    )
+
+    embedder = SentenceTransformerEmbedder(model=fake_model)
+
+    loader.assert_not_called()
+    assert embedder._model is fake_model
+    assert embedder.embedding_dimension == 3
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "",
+        "   ",
+    ],
+    ids=["empty-revision", "blank-revision"],
+)
+def test_invalid_revision_raises_value_error(revision):
+    """Reject empty or whitespace-only model revisions."""
+
+    with pytest.raises(ValueError):
+        SentenceTransformerEmbedder(
+            model=FakeEmbeddingModel(),
+            revision=revision,
+        )
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        123,
+        True,
+        object(),
+    ],
+    ids=["integer-revision", "boolean-revision", "object-revision"],
+)
+def test_non_string_revision_is_rejected(revision):
+    """Reject revision values that are not strings or None."""
+
+    with pytest.raises((TypeError, ValueError)):
+        SentenceTransformerEmbedder(
+            model=FakeEmbeddingModel(),
+            revision=revision,
+        )
+
+
+@pytest.mark.parametrize(
+    "local_files_only",
+    [
+        None,
+        1,
+        0,
+        "true",
+        "false",
+        [],
+    ],
+    ids=[
+        "none",
+        "integer-one",
+        "integer-zero",
+        "string-true",
+        "string-false",
+        "list",
+    ],
+)
+def test_invalid_local_files_only_value_is_rejected(local_files_only):
+    """Require an actual boolean for the local-only loading policy."""
+
+    with pytest.raises((TypeError, ValueError)):
+        SentenceTransformerEmbedder(
+            model=FakeEmbeddingModel(),
+            local_files_only=local_files_only,
+        )
+
+
+def test_invalid_model_name_is_rejected():
+    """Reject an empty or whitespace-only model identifier."""
+
+    with pytest.raises(ValueError):
+        SentenceTransformerEmbedder(
+            model_name="   ",
+            model=FakeEmbeddingModel(),
+        )
+
+
+# ----------------------------------------------------------------------
+# Model execution failures
+# ----------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

@@ -8,6 +8,9 @@ real infrastructure adapters or contacting external services.
 Container construction and telemetry management are mocked. The tests
 exercise the actual FastAPI lifespan directly, avoiding unnecessary
 coupling to HTTP client compatibility.
+
+Model-manifest resolution is bypassed here because manifest enforcement
+has dedicated tests. These tests focus on application lifecycle behavior.
 """
 
 from __future__ import annotations
@@ -24,6 +27,19 @@ import plugrag.observability.opentelemetry.manager as manager_module
 from plugrag.api.middleware import RequestCorrelationMiddleware
 from plugrag.config.settings import Settings
 from plugrag.observability.noop_telemetry import NoOpTelemetry
+
+
+@pytest.fixture(autouse=True)
+def bypass_model_manifest_resolution(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep lifecycle tests independent of the local model cache."""
+
+    monkeypatch.setattr(
+        app_module,
+        "resolve_runtime_settings",
+        lambda settings: settings,
+    )
 
 
 def make_settings(*, observability_enabled: bool = False) -> Settings:

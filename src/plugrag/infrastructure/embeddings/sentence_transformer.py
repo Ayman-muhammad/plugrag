@@ -16,6 +16,13 @@ class SentenceTransformerEmbedder:
     Default model: BAAI/bge-small-en-v1.5
     Expected output dimensions: 384
 
+    Model loading is local-only by default. Models must be explicitly
+    provisioned into the Hugging Face cache before application startup.
+
+    The optional revision allows deployments to pin model resolution
+    to a specific Hugging Face revision. Production deployments should
+    use immutable commit hashes.
+
     The actual output dimension is obtained from the loaded model's
     metadata. It is never inferred by generating a sample embedding.
 
@@ -38,24 +45,54 @@ class SentenceTransformerEmbedder:
         model_name: str = "BAAI/bge-small-en-v1.5",
         device: str | None = None,
         model: Any | None = None,
+        *,
+        revision: str | None = None,
+        local_files_only: bool = True,
     ) -> None:
         """Initialize the embedding adapter.
 
         Model construction is intentionally outside the per-request
         operational exception boundary. Initialization failures occur
         before an embedding operation can be submitted.
+
+        An injected model bypasses model loading. This preserves the
+        dependency-injection seam used by unit tests and callers that
+        supply an already constructed model.
         """
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise ValueError("model_name must be a non-empty string.")
+
+        if revision is not None and (
+            not isinstance(revision, str) or not revision.strip()
+            ):
+            raise ValueError(
+                "revision must be a non-empty string or None."
+            )
+
+        if not isinstance(local_files_only, bool):
+            raise TypeError("local_files_only must be a boolean.")
+
         self.model_name = model_name
+        self.revision = revision
+        self.local_files_only = local_files_only
 
         if model is not None:
             self._model = model
-        elif device is not None:
+        else:
+            loader_kwargs: dict[str, Any] = {
+                "local_files_only": local_files_only,
+            }
+
+            if device is not None:
+                loader_kwargs["device"] = device
+
+            if revision is not None:
+                loader_kwargs["revision"] = revision
+
             self._model = SentenceTransformer(
                 model_name,
-                device=device,
+                **loader_kwargs,
             )
-        else:
-            self._model = SentenceTransformer(model_name)
 
     @property
     def embedding_dimension(self) -> int:
@@ -80,7 +117,6 @@ class SentenceTransformerEmbedder:
 
         dimension = dimension_getter()
 
-        # bool is an int subclass, so reject it explicitly.
         if (
             isinstance(dimension, bool)
             or not isinstance(dimension, int)
@@ -92,7 +128,6 @@ class SentenceTransformerEmbedder:
             )
 
         return dimension
-
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         """Convert input texts into numerical embedding vectors.
@@ -109,8 +144,6 @@ class SentenceTransformerEmbedder:
         if any(not isinstance(text, str) or not text.strip() for text in texts):
             raise ValueError("Every input must be a non-empty string.")
 
-        # Translate only recognized accelerator failures originating
-        # from the model inference operation.
         try:
             embeddings = self._model.encode(
                 texts,
@@ -123,9 +156,6 @@ class SentenceTransformerEmbedder:
                 "The embedding provider could not complete inference."
             ) from exc
 
-        # Keep output conversion and validation outside the exception
-        # boundary. Invalid model output is a contract violation, not
-        # necessarily an infrastructure availability failure.
         vectors = np.asarray(embeddings, dtype=np.float32)
 
         if vectors.ndim != 2 or vectors.shape[0] != len(texts):

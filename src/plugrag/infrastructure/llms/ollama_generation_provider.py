@@ -67,6 +67,19 @@ class _HTTPOpener(Protocol):
         """Execute an HTTP request and return its response."""
 
 
+def _default_http_opener(
+    request: Request,
+    timeout: float,
+) -> _HTTPResponse:
+    """
+    Execute a request using urllib with an explicit timeout keyword.
+
+    urllib.request.urlopen accepts the timeout as a keyword argument.
+    Passing it positionally would bind it to the request body parameter.
+    """
+    return urlopen(request, timeout=timeout)
+
+
 class OllamaGenerationProvider(GenerationProvider):
     """
     Generate text through an Ollama server.
@@ -120,7 +133,9 @@ class OllamaGenerationProvider(GenerationProvider):
             raise TypeError("config must be an OllamaConfig instance.")
 
         self._config = config
-        self._opener = opener if opener is not None else urlopen
+        self._opener = (
+            opener if opener is not None else _default_http_opener
+        )
 
     def health_check(self) -> bool:
         """

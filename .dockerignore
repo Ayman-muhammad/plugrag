@@ -1,0 +1,44 @@
+
+# Git
+.git
+.gitignore
+
+# Python environments and generated files
+.venv
+venv
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+htmlcov
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+# Local data, databases, and model caches
+data/
+storage/
+
+# Tests and development material
+tests/
+docs/
+experiments/
+ui/
+
+# IDE and operating system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Generated distributions
+dist/
+build/

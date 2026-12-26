@@ -13,15 +13,18 @@ Architectural boundaries:
 
 Environment variables are read through Settings.from_env().
 
-Tokenizer policy:
-    The default configuration requires a locally available tokenizer.
-    This prevents an unexpected network download during application startup.
-    Set TOKENIZER_LOCAL_FILES_ONLY=false explicitly when remote resolution
-    is permitted in the deployment environment.
+Model loading policy:
+    Embedding models and tokenizers require local files by default.
+    Normal application startup must not unexpectedly download models.
 
-    TOKENIZER_REVISION optionally pins tokenizer resolution to a specific
-    Hugging Face revision. Production deployments should use an immutable
-    commit hash rather than a mutable branch or tag.
+    Models must be provisioned into the Hugging Face cache before startup.
+    Set EMBEDDING_LOCAL_FILES_ONLY=false or
+    TOKENIZER_LOCAL_FILES_ONLY=false explicitly only in environments
+    where remote model resolution is deliberately permitted.
+
+    EMBEDDING_REVISION and TOKENIZER_REVISION optionally pin model
+    resolution to specific Hugging Face revisions. Production deployments
+    should use immutable commit hashes rather than mutable branches or tags.
 
 Observability policy:
     Telemetry is disabled by default.
@@ -133,10 +136,6 @@ def _validate_otlp_endpoint(value: str) -> None:
             "otel_exporter_otlp_endpoint must include a hostname."
         )
 
-    # urlsplit() rejects ports above 65535, but accepts port zero.
-    # Port zero is not appropriate for a configured OTLP destination.
-    # Referencing the parsed value in this condition also makes the
-    # validation explicit and avoids unused-expression/linter warnings.
     if port is not None and not 1 <= port <= 65535:
         raise ValueError(
             "otel_exporter_otlp_endpoint must use a port between "
@@ -199,6 +198,8 @@ class Settings:
 
     embedding_provider: str = "huggingface"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_revision: str | None = None
+    embedding_local_files_only: bool = True
     embedding_dimensions: int = 384
     embedding_device: str | None = None
 
@@ -255,8 +256,6 @@ class Settings:
 
         object.__setattr__(self, "log_level", normalized_log_level)
 
-        # Normalize provider selections at the configuration boundary.
-        # Both direct construction and from_env() use this same validation.
         self._normalize_provider(
             "llm_provider",
             self.llm_provider,
@@ -273,9 +272,6 @@ class Settings:
             _SUPPORTED_VECTOR_STORE_PROVIDERS,
         )
 
-        # Observability configuration is validated independently of
-        # whether telemetry is enabled. Invalid configuration should
-        # never remain silently dormant until a later deployment change.
         if not isinstance(self.observability_enabled, bool):
             raise TypeError(
                 "observability_enabled must be a boolean."
@@ -301,6 +297,18 @@ class Settings:
             "embedding_model",
             self.embedding_model,
         )
+
+        if self.embedding_revision is not None:
+            self._validate_non_empty_string(
+                "embedding_revision",
+                self.embedding_revision,
+            )
+
+        if not isinstance(self.embedding_local_files_only, bool):
+            raise TypeError(
+                "embedding_local_files_only must be a boolean."
+            )
+
         self._validate_positive_integer(
             "embedding_dimensions",
             self.embedding_dimensions,
@@ -326,7 +334,6 @@ class Settings:
                 "qdrant_persist_directory must not be empty."
             )
 
-        # Normalize the path without creating directories.
         object.__setattr__(
             self,
             "qdrant_persist_directory",
@@ -411,10 +418,6 @@ class Settings:
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise TypeError(f"{name} must be a number.")
 
-        # math.isfinite() converts integers to floating-point internally.
-        # Extremely large integers can therefore raise OverflowError.
-        # Convert that implementation detail into a configuration error
-        # so callers receive the same predictable validation contract.
         try:
             is_finite = math.isfinite(value)
         except OverflowError as exc:
@@ -432,14 +435,7 @@ class Settings:
         value: str,
         supported: frozenset[str],
     ) -> None:
-        """
-        Validate and normalize a provider selection.
-
-        This is an instance method because normalization updates the
-        frozen Settings instance during its initialization phase.
-        object.__setattr__ is used deliberately and only here, before
-        the constructed instance is exposed to application code.
-        """
+        """Validate and normalize a provider selection."""
 
         self._validate_non_empty_string(name, value)
 
@@ -487,6 +483,7 @@ class Settings:
 
             return value
 
+        embedding_revision_value = get("EMBEDDING_REVISION", "")
         tokenizer_revision_value = get("TOKENIZER_REVISION", "")
 
         return cls(
@@ -521,6 +518,15 @@ class Settings:
             embedding_model=get(
                 "EMBEDDING_MODEL",
                 "BAAI/bge-small-en-v1.5",
+            ),
+            embedding_revision=(
+                embedding_revision_value
+                if embedding_revision_value
+                else None
+            ),
+            embedding_local_files_only=_parse_bool(
+                "EMBEDDING_LOCAL_FILES_ONLY",
+                get("EMBEDDING_LOCAL_FILES_ONLY", "true"),
             ),
             embedding_dimensions=_parse_int(
                 "EMBEDDING_DIMENSIONS",

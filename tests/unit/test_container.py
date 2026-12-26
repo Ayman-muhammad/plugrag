@@ -1,4 +1,5 @@
-"""Unit tests for PlugRAG's production dependency composition root.
+"""
+Unit tests for PlugRAG's production dependency composition root.
 
 These tests verify dependency wiring, telemetry injection, configuration
 compatibility, dependency-diagnostics composition, startup rollback, and
@@ -20,7 +21,6 @@ from plugrag.bootstrap.container import (
     PlugRAGContainer,
     build_container,
 )
-from plugrag.bootstrap.default_prompts import GROUNDED_QA_PROMPT
 from plugrag.bootstrap.dependency_diagnostics import (
     DependencyDiagnostics,
     DependencyStatus,
@@ -125,7 +125,13 @@ def test_build_container_wires_production_dependencies(
     """The composition root should construct and connect every dependency."""
 
     tokenizer_revision = "0123456789abcdef0123456789abcdef01234567"
-    settings = Settings(tokenizer_revision=tokenizer_revision)
+    embedding_revision = "abcdef0123456789abcdef0123456789abcdef01"
+
+    settings = Settings(
+        tokenizer_revision=tokenizer_revision,
+        embedding_revision=embedding_revision,
+        embedding_local_files_only=False,
+    )
 
     dependencies = patch_composition_dependencies(monkeypatch)
 
@@ -164,6 +170,8 @@ def test_build_container_wires_production_dependencies(
     dependencies["SentenceTransformerEmbedder"].assert_called_once_with(
         model_name=settings.embedding_model,
         device=settings.embedding_device,
+        revision=embedding_revision,
+        local_files_only=False,
     )
 
     dependencies["HuggingFaceTokenCounter"].assert_called_once_with(
@@ -195,12 +203,12 @@ def test_build_container_wires_production_dependencies(
         model_name=settings.embedding_model,
     )
 
-    dependencies["ContextAssemblyService"].assert_called_once_with(
-        token_counter=dependencies["token_counter"],
-    )
-
     dependencies["ContextAssemblyPolicy"].assert_called_once_with(
         max_tokens=settings.context_max_tokens,
+    )
+
+    dependencies["ContextAssemblyService"].assert_called_once_with(
+        token_counter=dependencies["token_counter"],
     )
 
     dependencies["PromptConstructionService"].assert_called_once_with()
@@ -214,10 +222,10 @@ def test_build_container_wires_production_dependencies(
         prompt_construction_service=dependencies[
             "prompt_construction_service"
         ],
-        prompt_template=GROUNDED_QA_PROMPT,
+        prompt_template=container_module.GROUNDED_QA_PROMPT,
         generation_provider=dependencies["generation_provider"],
+        telemetry=None,
     )
-
 
 def test_build_container_injects_supplied_telemetry(
     monkeypatch: pytest.MonkeyPatch,
@@ -247,11 +255,10 @@ def test_build_container_injects_supplied_telemetry(
         prompt_construction_service=dependencies[
             "prompt_construction_service"
         ],
-        prompt_template=GROUNDED_QA_PROMPT,
+        prompt_template=container_module.GROUNDED_QA_PROMPT,
         generation_provider=dependencies["generation_provider"],
         telemetry=telemetry,
     )
-
 
 def test_container_does_not_own_telemetry_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
@@ -266,13 +273,10 @@ def test_container_does_not_own_telemetry_lifecycle(
         telemetry=telemetry,
     )
 
-    # The telemetry instance is passed to the application service, but it
-    # is deliberately not retained as a container-owned resource.
     assert not hasattr(container, "telemetry")
 
     container.close()
 
-    # The container owns the vector store, not the telemetry provider.
     dependencies["vector_store"].close.assert_called_once_with()
     assert telemetry.shutdown_calls == 0
 
@@ -280,12 +284,7 @@ def test_container_does_not_own_telemetry_lifecycle(
 def test_build_container_does_not_execute_dependency_health_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """
-    Container construction must compose diagnostics without executing them.
-
-    This prevents startup from becoming dependent on external provider
-    availability and keeps diagnostics explicitly caller-controlled.
-    """
+    """Construction must compose diagnostics without executing health checks."""
 
     dependencies = patch_composition_dependencies(monkeypatch)
 
@@ -322,6 +321,8 @@ def test_container_dependency_diagnostics_reference_composed_adapters(
 def test_build_container_exposes_configured_retrieval_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The container must expose the configured retrieval limit."""
+
     settings = Settings(retrieval_top_k=12)
     patch_composition_dependencies(monkeypatch)
 
@@ -331,6 +332,8 @@ def test_build_container_exposes_configured_retrieval_limit(
 
 
 def test_build_container_rejects_invalid_settings_argument() -> None:
+    """The composition root must reject invalid settings objects."""
+
     with pytest.raises(
         TypeError,
         match="settings must be a Settings instance",
@@ -380,7 +383,7 @@ def test_application_service_failure_closes_initialized_vector_store(
 def test_cleanup_failure_does_not_mask_original_startup_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ordinary cleanup failures must not replace the startup exception."""
+    """Cleanup failures must not replace the original startup exception."""
 
     dependencies = patch_composition_dependencies(monkeypatch)
 
@@ -408,7 +411,7 @@ def test_base_exception_during_cleanup_does_not_mask_startup_failure(
     monkeypatch: pytest.MonkeyPatch,
     cleanup_exception_type: type[BaseException],
 ) -> None:
-    """Even process-level cleanup interruptions must preserve startup errors."""
+    """Cleanup interruptions must preserve the original startup failure."""
 
     dependencies = patch_composition_dependencies(monkeypatch)
 
@@ -508,6 +511,8 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
 
 
 def test_container_does_not_close_resources_after_successful_shutdown() -> None:
+    """A closed container must preserve its closed state."""
+
     vector_store = MagicMock(name="vector_store")
     generation_provider = MagicMock(name="generation_provider")
 

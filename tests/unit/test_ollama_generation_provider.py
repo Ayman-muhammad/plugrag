@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
@@ -195,6 +196,42 @@ def test_generate_uses_configured_timeout_when_request_has_none() -> None:
     provider.generate(GenerationRequest(prompt="Hello"))
 
     assert opener.calls[0][1] == 90.0
+
+
+def test_default_opener_passes_timeout_as_keyword() -> None:
+    response = FakeHTTPResponse(
+        json.dumps(
+            {
+                "model": "qwen2.5:0.5b",
+                "response": "Generated answer.",
+                "done": True,
+                "done_reason": "stop",
+            }
+        ).encode("utf-8")
+    )
+
+    provider = OllamaGenerationProvider(
+        config=OllamaConfig(
+            base_url="http://localhost:11434",
+            model_name="qwen2.5:0.5b",
+            timeout_seconds=45.0,
+        )
+    )
+
+    with patch(
+        "plugrag.infrastructure.llms.ollama_generation_provider.urlopen",
+        return_value=response,
+    ) as mocked_urlopen:
+        provider.generate(
+            GenerationRequest(
+                prompt="Test prompt",
+                timeout_seconds=17.5,
+            )
+        )
+
+    mocked_urlopen.assert_called_once()
+    assert mocked_urlopen.call_args.kwargs == {"timeout": 17.5}
+    assert response.closed is True
 
 
 def test_generate_omits_optional_request_settings() -> None:

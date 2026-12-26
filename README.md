@@ -2,71 +2,108 @@
 
 ### A Modular, Local-First Retrieval-Augmented Generation Platform
 
-PlugRAG is a modular Retrieval-Augmented Generation (RAG) platform designed around explicit architectural boundaries, replaceable infrastructure adapters, and independently testable application services.
+PlugRAG is a modular Retrieval-Augmented Generation (RAG) platform built around explicit architectural boundaries, replaceable infrastructure adapters, controlled model execution, and independently testable application services.
 
-It provides a complete local-first RAG execution path:
+It implements an end-to-end RAG workflow covering:
 
-- Document loading and ingestion
-- Text chunking and embedding
-- Persistent vector indexing and retrieval
-- Evidence selection and token-aware context assembly
-- Prompt construction
-- LLM-based answer generation
-- HTTP-based RAG serving
-- Retrieval evaluation, persistence, and benchmark comparison
+- Multi-format document ingestion and duplicate detection.
+- Text chunking and batch embedding.
+- Persistent vector indexing and similarity retrieval.
+- Evidence selection and token-budgeted context assembly.
+- Versioned prompt construction and grounded answer generation.
+- HTTP-based RAG execution through FastAPI.
+- Retrieval evaluation, persisted evaluation runs, and benchmark comparison.
+- Structured logging, request correlation, and optional OpenTelemetry instrumentation.
+- Container deployment with explicit model provisioning and offline runtime verification.
 
-The project follows a **modular monolith architecture** informed by Clean Architecture and dependency inversion. Its objective is to provide a maintainable foundation for experimenting with, evaluating, and eventually deploying production-grade RAG systems.
+PlugRAG follows a **modular monolith architecture** informed by Clean Architecture and dependency inversion. Application workflows depend on domain-owned contracts rather than concrete infrastructure implementations.
 
-PlugRAG is an actively developed engineering project. Its implemented capabilities are distinguished from planned production infrastructure throughout this document.
-
----
-
-## 1. Project Vision
-
-The objective of PlugRAG is to build a RAG platform whose internal components can evolve independently without creating unnecessary coupling between business logic and infrastructure.
-
-Rather than treating RAG as a single chain of library calls, PlugRAG models it as a collection of cooperating application services with explicit contracts.
-
-The platform is designed around five architectural goals:
-
-1. **Modularity:** Separate ingestion, retrieval, context assembly, prompt construction, generation, and evaluation.
-2. **Dependency inversion:** Application services depend on domain-owned interfaces rather than concrete infrastructure implementations.
-3. **Testability:** Core application behaviour can be tested independently of external providers and persistent infrastructure.
-4. **Provenance:** Retrieved evidence retains document and source information throughout execution.
-5. **Operational control:** Model selection, storage configuration, retrieval limits, and context budgets are deployment concerns rather than arbitrary client-controlled settings.
-
-The long-term vision is to evolve this foundation into a reliable, observable, deployable RAG service with stronger operational guarantees.
+> **Project status:** PlugRAG has a functioning RAG application, a containerized local deployment, an explicit model-provisioning workflow, and a manually verified live API execution path. Production readiness remains in progress. Authentication, backup and recovery, production monitoring, and broader operational guarantees remain outstanding.
 
 ---
 
-## 2. Engineering Objectives
+## Contents
 
-PlugRAG is developed with the following engineering objectives.
+1. [Project Overview](#1-project-overview)
+2. [Engineering Principles](#2-engineering-principles)
+3. [Architecture](#3-architecture)
+4. [Execution Workflows](#4-execution-workflows)
+5. [Core Capabilities](#5-core-capabilities)
+6. [Retrieval and Context](#6-retrieval-and-context)
+7. [Storage and Resource Ownership](#7-storage-and-resource-ownership)
+8. [Model Provisioning and Runtime Integrity](#8-model-provisioning-and-runtime-integrity)
+9. [Observability and Failure Handling](#9-observability-and-failure-handling)
+10. [Project Structure](#10-project-structure)
+11. [Technology Stack](#11-technology-stack)
+12. [Installation and Local Development](#12-installation-and-local-development)
+13. [Docker Deployment](#13-docker-deployment)
+14. [HTTP API](#14-http-api)
+15. [Evaluation and Testing](#15-evaluation-and-testing)
+16. [Configuration Reference](#16-configuration-reference)
+17. [Security and Operational Boundaries](#17-security-and-operational-boundaries)
+18. [Implementation Status and Roadmap](#18-implementation-status-and-roadmap)
+19. [Limitations](#19-limitations)
+
+---
+
+## 1. Project Overview
+
+The objective of PlugRAG is to build a RAG platform whose internal components can evolve independently without creating unnecessary coupling between application behaviour and infrastructure.
+
+A RAG system is more than an embedding model connected to a vector database and an LLM. Its reliability depends on the complete execution path:
+
+- Document discovery and interpretation.
+- Content segmentation and representation.
+- Embedding generation and indexing.
+- Evidence retrieval and selection.
+- Context construction under a token budget.
+- Prompt construction and generation.
+- Failure representation and result handling.
+- Configuration, deployment, observability, and testing.
+
+PlugRAG treats these as explicit engineering responsibilities rather than hiding them inside a single framework pipeline.
+
+### Design objectives
 
 | Objective | Engineering approach |
 |---|---|
 | Architectural independence | Domain-owned interfaces and dependency inversion |
-| Replaceable infrastructure | Adapters for embeddings, generation, document loading, and vector storage |
-| Controlled ingestion | Explicit ingestion, chunking, embedding, and indexing stages |
-| Grounded generation | Evidence-aware prompt construction and context assembly |
-| Context efficiency | Token-aware evidence selection with a configurable budget |
+| Replaceable infrastructure | Concrete adapters behind explicit contracts |
+| Controlled ingestion | Separate discovery, loading, chunking, embedding, and indexing |
+| Grounded generation | Evidence-aware context and prompt construction |
+| Context efficiency | Token-aware selection and explicit accounting |
 | Persistent retrieval | Qdrant-backed vector storage |
-| Reproducible evaluation | Persisted evaluation runs and benchmark comparisons |
-| HTTP serving | FastAPI application factory and dependency injection |
-| Configuration safety | Centralized immutable settings with validation |
-| Testability | Unit and integration tests with isolated application contracts |
+| Reproducible execution | Provisioned model snapshots and immutable manifest revisions |
+| Operational predictability | Validated settings and explicit lifecycle ownership |
+| Observability | Structured logging, request correlation, and optional OpenTelemetry |
+| Testability | Isolated unit and integration tests |
 
-The architecture favours explicit behaviour over hidden framework conventions.
+The long-term objective is to evolve this foundation into a dependable RAG service without sacrificing architectural clarity.
 
 ---
 
-## 3. Architecture Overview
+## 2. Engineering Principles
 
-PlugRAG is implemented as a modular monolith.
+PlugRAG is guided by the following principles:
 
-Its modules are deployed as one application, but their responsibilities are separated through defined interfaces and dependency boundaries.
+1. **Explicit boundaries:** HTTP handling, application orchestration, domain contracts, infrastructure integrations, and resource lifecycle management have distinct responsibilities.
+2. **Dependency inversion:** Application services depend on abstractions owned by the domain. Infrastructure adapters implement those abstractions.
+3. **Deterministic configuration:** Runtime behaviour is derived from validated configuration. Unsupported providers and invalid values fail explicitly.
+4. **Reproducible model execution:** Model availability and identity are deployment concerns, separated from normal API startup.
+5. **Evidence provenance:** Evidence retains source and document identity through retrieval, context assembly, and response construction.
+6. **Explicit failure semantics:** Failures are represented at meaningful execution boundaries, with sanitized public errors.
+7. **Resource ownership:** Resources with cleanup requirements have explicit owners and lifecycle boundaries.
+8. **Verified maturity:** A feature is not considered production-ready merely because its implementation or configuration exists. Its behaviour must be tested and documented.
 
-### High-level architecture
+---
+
+## 3. Architecture
+
+PlugRAG is implemented as a **modular monolith**. Its modules are deployed as one application, while responsibilities are separated through domain contracts, application services, and infrastructure boundaries.
+
+This avoids introducing distributed-system complexity before the application requires it.
+
+### 3.1 High-level architecture
 
 ```mermaid
 flowchart TB
@@ -79,17 +116,19 @@ flowchart TB
     end
 
     subgraph Bootstrap["Bootstrap and Composition Root"]
-        App["Application Factory"]
+        App["Application Factory and Lifespan"]
         Container["Dependency Container"]
-        Settings["Validated Settings"]
+        Settings["Validated Runtime Settings"]
+        Manifest["Model Manifest Resolution"]
     end
 
     subgraph Application["Application Layer"]
-        Retrieval["Retrieval Service"]
+        Ingestion["Ingestion"]
+        Retrieval["Retrieval"]
         Context["Context Assembly"]
         Prompt["Prompt Construction"]
-        Orchestration["RAG Orchestration"]
         Generation["Generation"]
+        Orchestration["RAG Orchestration"]
         Evaluation["Evaluation"]
     end
 
@@ -100,12 +139,19 @@ flowchart TB
     end
 
     subgraph Infrastructure["Infrastructure Layer"]
+        Loaders["Document Loaders"]
         Embedder["Sentence Transformers"]
         Tokenizer["Hugging Face Tokenizer"]
-        VectorStore["Qdrant"]
+        VectorStore["Qdrant / In-Memory"]
         LLM["Ollama"]
-        Loaders["Document Loaders"]
         EvaluationRepo["JSON Evaluation Repository"]
+    end
+
+    subgraph Operations["Operational Capabilities"]
+        Logging["Structured Logging"]
+        Correlation["Request Correlation"]
+        Telemetry["Optional OpenTelemetry"]
+        Provisioning["Model Provisioning"]
     end
 
     Client --> Router
@@ -113,212 +159,90 @@ flowchart TB
     Router --> Mappers
     Router --> Orchestration
 
+    App --> Manifest
     App --> Container
     Settings --> Container
+
+    Container --> Ingestion
     Container --> Retrieval
     Container --> Context
     Container --> Prompt
+    Container --> Generation
     Container --> Orchestration
+    Container --> Evaluation
 
     Orchestration --> Retrieval
     Orchestration --> Context
     Orchestration --> Prompt
     Orchestration --> Generation
 
+    Ingestion --> Interfaces
     Retrieval --> Interfaces
     Context --> Interfaces
     Generation --> Interfaces
     Evaluation --> Interfaces
 
+    Interfaces --> Loaders
     Interfaces --> Embedder
     Interfaces --> Tokenizer
     Interfaces --> VectorStore
     Interfaces --> LLM
-    Interfaces --> Loaders
     Interfaces --> EvaluationRepo
+
+    Provisioning --> Manifest
+    App --> Logging
+    Router --> Correlation
+    App --> Telemetry
 
     Models --> Application
     Models --> Infrastructure
 ```
 
-The diagram represents the architectural relationships, not a claim that every component is dynamically interchangeable at runtime.
+The diagram describes architectural responsibilities and dependencies. It does not imply that every infrastructure provider can already be selected dynamically at runtime.
 
-The current production composition explicitly constructs:
+### 3.2 Runtime composition
+
+The current API composition root constructs the primary runtime adapters:
 
 - `SentenceTransformerEmbedder`
 - `HuggingFaceTokenCounter`
 - `OllamaGenerationProvider`
 - `QdrantVectorStore`
-- `JsonEvaluationRepository` for evaluation persistence when configured through the evaluation workflow
 
-The first four are assembled through the application composition root. Other infrastructure adapters remain independently available to their respective application workflows.
+It also owns application-service construction and resource lifecycle management.
 
----
+Evaluation persistence is provided by the JSON evaluation repository. Other adapters, including in-memory storage and document loaders, are available to their respective application workflows.
 
-## 4. Architectural Layers
+### 3.3 Architectural layers
 
-### 4.1 Domain Layer
+| Layer | Responsibility |
+|---|---|
+| Domain | Core models, interfaces, and domain exceptions |
+| Application | Ingestion, retrieval, context assembly, generation, orchestration, and evaluation use cases |
+| Infrastructure | External integrations and concrete implementations of domain contracts |
+| API | HTTP routes, request/response schemas, and mapping |
+| Bootstrap | Configuration resolution, dependency construction, model-manifest validation, and lifecycle ownership |
 
-The domain layer defines the core concepts and contracts used throughout PlugRAG.
-
-It contains no dependency on FastAPI, Ollama, Qdrant, or other external frameworks.
-
-Important domain models include:
-
-- `Document`
-- `Chunk`
-- `EmbeddedChunk`
-- `VectorSearchFilter`
-- `VectorSearchResult`
-- `GenerationRequest`
-- `GenerationResponse`
-- `RetrievedEvidence`
-- `EvaluationCase`
-- `EvaluationDataset`
-
-Domain-owned interfaces include:
+**Domain contracts** include:
 
 - `DocumentLoader`
 - `TextEmbedder`
 - `VectorStore`
 - `GenerationProvider`
 
-The domain also contains operational exceptions used to represent failures at architectural boundaries.
+Representative domain models include `Document`, `Chunk`, `EmbeddedChunk`, `GenerationRequest`, `GenerationResponse`, `RetrievedEvidence`, and evaluation models.
 
-### 4.2 Application Layer
+Application services receive dependencies through constructor injection. They do not construct production infrastructure adapters themselves.
 
-The application layer implements the platform's use cases.
-
-It coordinates domain contracts and infrastructure-independent workflows.
-
-Its main responsibilities include:
-
-**Chunking**
-- Character-based chunking
-- Batch chunking
-- Chunking results
-
-**Context assembly**
-- Evidence selection
-- Token-budget enforcement
-- Context accounting
-- Excluded-evidence tracking
-
-**Embedding**
-- Batch embedding orchestration
-- Embedding result management
-
-**Ingestion**
-- Loader registry
-- File discovery
-- Duplicate detection
-- Batch ingestion
-
-**Pipelines**
-- Ingestion-to-chunking pipeline
-- Ingestion-to-chunking-to-embedding pipeline
-
-**Retrieval**
-- Vector-store application service
-- Query embedding and retrieval coordination
-
-**Prompt construction**
-- Prompt templates
-- Prompt rendering
-- Prompt construction service
-
-**Generation and orchestration**
-- RAG orchestration requests
-- RAG execution results
-- Execution status and failure-stage tracking
-- Coordination of retrieval, context assembly, prompt construction, and generation
-
-**Evaluation**
-- Evaluation datasets and cases
-- Retrieval metrics
-- Evaluation execution
-- Evaluation persistence contracts
-- Benchmark comparison
-
-Application services receive their dependencies through constructor injection.
-
-They do not instantiate production infrastructure adapters themselves.
-
-### 4.3 Infrastructure Layer
-
-The infrastructure layer provides concrete implementations of domain-owned interfaces.
-
-Current implementations include:
-
-| Responsibility | Implementation |
-|---|---|
-| Text embeddings | Sentence Transformers |
-| LLM generation | Ollama |
-| Token counting | Hugging Face tokenizer |
-| Persistent vector storage | Qdrant |
-| In-memory vector storage | InMemoryVectorStore |
-| Evaluation persistence | JSON evaluation repository |
-| Document loading | Format-specific document loaders |
-
-The document loader implementations cover:
-
-- TXT
-- Markdown
-- HTML
-- XML
-- RTF
-- PDF
-- DOCX
-- PPTX
-- XLSX
-- JSON
-- JSONL
-- CSV
-- YAML
-
-Infrastructure-specific behaviour remains outside the domain and application layers.
-
-### 4.4 API Layer
-
-The API layer exposes application functionality through HTTP.
-
-It contains:
-
-- FastAPI routes
-- Request schemas
-- Response schemas
-- Request and response mappers
-- Dependency resolution
-
-The router does not construct infrastructure adapters, load models, open vector databases, or read provider-specific configuration.
-
-The API translates validated external requests into application requests and converts application results into public response DTOs.
-
-### 4.5 Bootstrap Layer
-
-The bootstrap layer is the composition root.
-
-Its responsibilities include:
-
-- Resolving application settings
-- Constructing infrastructure adapters
-- Validating embedding/vector dimension compatibility
-- Wiring application services
-- Managing resource ownership
-- Handling partial startup cleanup
-- Defining default application prompts
-
-The application factory controls the lifetime of the dependency container.
-
-This keeps infrastructure construction out of HTTP routes and application services.
+The bootstrap layer resolves validated settings, applies verified model revisions, constructs adapters, checks embedding/vector dimension compatibility, wires services, and manages application startup and shutdown.
 
 ---
 
-## 5. End-to-End Data Flow
+## 4. Execution Workflows
 
-PlugRAG has two principal workflows: ingestion and RAG execution.
+PlugRAG has two principal data workflows: document ingestion and RAG execution.
 
-### 5.1 Ingestion workflow
+### 4.1 Document ingestion
 
 ```mermaid
 flowchart TD
@@ -334,9 +258,18 @@ flowchart TD
     J --> K["Indexed Documents"]
 ```
 
-The ingestion workflow separates document discovery, format-specific loading, duplicate detection, chunking, embedding, and indexing.
+The ingestion workflow separates:
 
-### 5.2 RAG execution workflow
+1. Source discovery.
+2. Format-specific document loading.
+3. Duplicate detection.
+4. Text segmentation.
+5. Embedding generation.
+6. Persistent indexing.
+
+Supported document formats include TXT, Markdown, HTML, XML, RTF, PDF, DOCX, PPTX, XLSX, JSON, JSONL, CSV, and YAML.
+
+### 4.2 RAG execution
 
 ```mermaid
 flowchart TD
@@ -352,270 +285,315 @@ flowchart TD
     J --> K["HTTP Response"]
 ```
 
-The RAG orchestration service coordinates the application workflow.
+The RAG orchestration service coordinates retrieval, context assembly, prompt construction, and generation. It does not directly own the infrastructure implementations used by its collaborators.
 
-It does not directly own the infrastructure implementations used by its collaborators.
+### 4.3 Execution outcomes
 
-### 5.3 Context assembly
+RAG execution distinguishes four overall outcomes:
 
-Context assembly is a separate application responsibility.
+| Status | Meaning |
+|---|---|
+| `completed` | Execution completed successfully |
+| `incomplete` | Execution produced a partial or incomplete result |
+| `no_evidence` | No usable evidence was available for generation |
+| `failed` | Execution failed at an application stage |
 
-It applies a configured token budget to retrieved evidence and tracks:
+Results preserve available execution artifacts and identify the stage associated with a failure.
 
-- Total retrieved evidence
-- Selected evidence
-- Excluded evidence
-- Token count
-- Maximum token budget
-- Token counter identity
-- Whether token accounting is exact or estimated
-
-Evidence excluded because it exceeds the context budget is represented separately from selected evidence.
-
-This preserves useful retrieval provenance without pretending that every retrieved item was included in the generated prompt.
-
-### 5.4 Generation
-
-The generation stage receives a constructed prompt through the `GenerationProvider` contract.
-
-The current production adapter uses Ollama.
-
-Generation outcomes distinguish completed, incomplete, and failed operations.
-
-The orchestration result also preserves the stage at which a failure occurred.
+Retrieved evidence and selected context are separate concepts. A chunk may be retrieved but excluded from the final prompt because it exceeds the available context budget. PlugRAG preserves this distinction rather than reporting every retrieved chunk as evidence used for generation.
 
 ---
 
-## 6. Core Capabilities
-
-### Implemented capabilities
+## 5. Core Capabilities
 
 | Capability | Status |
 |---|---|
-| Document loading | Implemented |
-| Multi-format document support | Implemented |
-| File discovery | Implemented |
+| Multi-format document loading and discovery | Implemented |
 | Duplicate detection | Implemented |
-| Character-based chunking | Implemented |
-| Batch chunking | Implemented |
+| Character-based and batch chunking | Implemented |
 | Batch embedding | Implemented |
 | In-memory vector storage | Implemented |
 | Persistent Qdrant storage | Implemented |
-| Similarity-based retrieval | Implemented |
-| Source and document filtering | Implemented |
-| Top-level metadata filtering | Implemented |
+| Similarity retrieval and filtering | Implemented |
 | Token-aware context assembly | Implemented |
 | Prompt templates and rendering | Implemented |
 | Ollama generation integration | Implemented |
 | End-to-end RAG orchestration | Implemented |
 | FastAPI HTTP serving | Implemented |
-| Centralized validated configuration | Implemented |
-| Retrieval evaluation | Implemented |
-| Evaluation run persistence | Implemented |
+| Validated immutable settings | Implemented |
+| Model provisioning and manifest validation | Implemented |
+| Offline runtime model loading | Implemented |
+| Retrieval evaluation and persistence | Implemented |
 | Benchmark comparison | Implemented |
-
-### Important boundaries
-
-The following should not be confused with implemented functionality:
-
-- A complete browser-based user interface
-- Multi-user authentication and authorization
-- Conversation history or persistent conversational memory
-- Multi-tenant data isolation
-- Production monitoring and distributed tracing
-- Container-based deployment
-- Automated backup and disaster recovery
-- A comprehensive deployment and operations platform
-
-These remain future engineering work.
+| Structured logging and request correlation | Implemented |
+| Optional OpenTelemetry instrumentation | Implemented |
+| Docker image and Compose deployment | Implemented |
+| Browser-based user interface | Not implemented |
+| Authentication and authorization | Not implemented |
+| Multi-tenant isolation | Not implemented |
+| Backup and disaster recovery | Not implemented |
 
 ---
 
-## 7. Retrieval Architecture
+## 6. Retrieval and Context
 
-PlugRAG uses embedding-based vector retrieval.
+### 6.1 Embedding model
 
-A query is embedded using the configured embedding model and compared against indexed document chunks.
-
-The retrieval service coordinates query embedding and vector-store operations.
-
-### 7.1 Embedding model
-
-The current default embedding model is:
+The default embedding model is:
 
 `BAAI/bge-small-en-v1.5`
 
-Its configured embedding dimension is 384.
+Its expected embedding dimension is **384**.
 
-The application composition root checks the actual model dimension against the configured vector dimension before constructing the persistent vector store.
+The composition root checks the actual embedding dimension against the configured vector dimension before constructing the persistent vector store. This prevents an incompatible embedding configuration from silently being used with a collection configured for a different dimension.
 
-This prevents an incompatible embedding configuration from silently being used with an existing vector collection.
+### 6.2 Retrieval
 
-### 7.2 Similarity retrieval
+The retrieval service coordinates query embedding and vector-store operations.
 
-The vector-store implementations support similarity-based retrieval.
-
-The current architecture includes:
+Supported implementations:
 
 - `InMemoryVectorStore`
 - `QdrantVectorStore`
 
-The in-memory implementation supports isolated testing and non-persistent workflows.
+The in-memory implementation supports isolated testing and non-persistent workflows. Qdrant provides persistent local vector storage.
 
-Qdrant provides persistent local vector storage.
-
-### 7.3 Retrieval filters
+### 6.3 Filters and retrieval limits
 
 Retrieval supports:
 
-- Source filtering
-- Document ID filtering
-- Top-level metadata filtering
+- Source filtering.
+- Document ID filtering.
+- Top-level metadata filtering.
 
-Metadata filters support scalar values.
+Metadata filters support scalar values, and multiple filter conditions use AND semantics. Nested metadata paths are not supported by the current public filter contract.
 
-Multiple filter conditions are combined using AND semantics.
+The default retrieval limit is controlled by `RETRIEVAL_TOP_K`. An HTTP request can override it with a positive `retrieval_limit`. If omitted or explicitly set to `null`, the configured default is used.
 
-Nested metadata paths are not supported by the current public filter contract.
+### 6.4 Context assembly
 
-### 7.4 Retrieval limit
+Context assembly applies a configurable token budget to retrieved evidence.
 
-The deployment configuration provides the default retrieval limit.
+It tracks:
 
-The HTTP request may override this with a positive `retrieval_limit`.
+- Total retrieved evidence.
+- Selected evidence.
+- Excluded evidence.
+- Token count and maximum token budget.
+- Token counter identity.
+- Whether token accounting is exact or estimated.
 
-If the client omits the field or explicitly supplies `null`, the configured default is used.
+The default context budget is **4,096 tokens**.
 
-This keeps deployment policy separate from client-controlled request parameters.
+The default tokenizer is `Qwen/Qwen2.5-0.5B`.
 
 ---
 
-## 8. Vector Storage Strategy
+## 7. Storage and Resource Ownership
 
-PlugRAG separates vector storage from application-level retrieval.
+PlugRAG separates application-level retrieval from concrete storage implementations through the `VectorStore` interface.
 
-The `VectorStore` domain interface defines the storage contract.
+### 7.1 In-memory storage
 
-Concrete implementations provide the underlying storage behaviour.
+`InMemoryVectorStore` is intended for:
 
-### In-memory storage
+- Unit testing.
+- Isolated application workflows.
+- Fast experimentation.
+- Testing without persistent infrastructure.
 
-`InMemoryVectorStore` is useful for:
+It is not a substitute for durable storage.
 
-- Unit testing
-- Isolated workflows
-- Fast experimentation
-- Testing application services without persistent infrastructure
-
-It is not a substitute for durable production storage.
-
-### Qdrant storage
+### 7.2 Qdrant storage
 
 `QdrantVectorStore` provides persistent local vector storage.
 
-The current composition root configures it using:
+The runtime configuration includes the embedding dimension, embedding model identity, persistence directory, and collection name.
 
-- Embedding dimension
-- Embedding model identity
-- Persistence directory
-- Collection name
+The default collection is:
 
-The container owns the Qdrant resource and closes it during application shutdown.
+`plugrag_chunks`
 
-If startup fails after Qdrant initialization but before the dependency graph is successfully constructed, the composition root attempts to close the partially initialized resource before propagating the original error.
+In Docker, Qdrant data is stored in the named volume `plugrag-qdrant`.
 
-This provides an explicit resource ownership and cleanup boundary.
+The application owns the Qdrant resource and closes it during shutdown. If startup fails after Qdrant initialization but before the dependency graph is fully constructed, the composition root attempts to close the partially initialized resource before propagating the original error.
+
+### 7.3 Docker persistent volumes
+
+| Volume | Mount point | Purpose |
+|---|---|---|
+| `plugrag-qdrant` | `/app/data/qdrant` | Persistent vector database |
+| `plugrag-model-cache` | `/app/model-cache` | Provisioned model assets and manifest |
+
+The model-provisioning service shares the model-cache volume with the API but does not mount the Qdrant volume.
 
 ---
 
-## 9. Key Engineering Decisions
+## 8. Model Provisioning and Runtime Integrity
 
-### 9.1 Modular monolith
+Model availability is treated as a deployment concern rather than an implicit side effect of API startup.
 
-PlugRAG uses a modular monolith rather than beginning with distributed microservices.
+PlugRAG separates network-dependent model provisioning from normal application execution.
 
-This reduces deployment and operational complexity while preserving internal architectural boundaries.
+### 8.1 Default models
 
-### 9.2 Domain-owned interfaces
+| Purpose | Model | Expected configuration |
+|---|---|---|
+| Embeddings | `BAAI/bge-small-en-v1.5` | 384 dimensions |
+| Tokenization | `Qwen/Qwen2.5-0.5B` | Revision recorded in manifest |
 
-Infrastructure implementations depend on contracts defined by the domain.
+### 8.2 Provisioning workflow
 
-This allows application workflows to remain independent of concrete providers.
+```mermaid
+flowchart TD
+    A["Start Model Provisioner"] --> B["Resolve Model Specifications"]
+    B --> C["Download Model Snapshots"]
+    C --> D["Load Embedding Model Offline"]
+    D --> E["Verify Embedding Dimension"]
+    E --> F["Load Tokenizer Offline"]
+    F --> G["Verify Tokenizer Identity and Usability"]
+    G --> H{"All Checks Passed?"}
+    H -->|No| I["Fail Without Updating Manifest"]
+    H -->|Yes| J["Write Manifest Atomically"]
+    J --> K["Provisioning Complete"]
+```
 
-### 9.3 Explicit composition root
+The provisioner:
 
-Production dependencies are constructed in the bootstrap layer.
+1. Resolves configured model specifications.
+2. Downloads the required model snapshots.
+3. Loads the embedding model using offline settings.
+4. Verifies embedding dimension and model loadability.
+5. Loads the tokenizer using offline settings.
+6. Verifies tokenizer identity and usability.
+7. Persists the manifest only after successful verification.
 
-HTTP routes and application services do not instantiate infrastructure adapters.
+A failed verification must not publish a new manifest representing an unverified model state.
 
-### 9.4 Constructor injection
+### 8.3 Manifest authority
 
-Application services receive collaborators explicitly.
+The manifest is stored at:
 
-This makes dependencies visible, supports deterministic testing, and reduces hidden coupling.
+`$HF_HOME/plugrag-model-manifest.json`
 
-### 9.5 Batch-oriented ingestion
+The default Hugging Face cache root is:
 
-Ingestion and embedding workflows support batch operations rather than requiring every document to be processed through unrelated standalone calls.
+`./data/model-cache`
 
-### 9.6 Evidence provenance
+The Docker deployment uses:
 
-Retrieved evidence retains source and document identifiers, chunk information, offsets, and retrieval position.
+`/app/model-cache`
 
-The public API exposes this information through explicit evidence response models.
+The manifest records model repository identities and immutable revisions.
 
-### 9.7 Token-aware context assembly
+At API startup, PlugRAG:
 
-The context assembly service enforces a configurable context budget and reports its accounting information.
+- Loads and validates the manifest schema.
+- Validates configured model repository identities.
+- Resolves manifest revisions.
+- Requires immutable commit revisions in production.
+- Forces local-only model loading.
+- Configures runtime adapters with the verified revisions.
 
-The API distinguishes exact token measurements from estimates.
+The manifest is authoritative for runtime model revisions. Settings do not silently override the provisioned model identity.
 
-### 9.8 Versioned prompts
+If the manifest is missing, invalid, or inconsistent with configured repositories, application startup fails closed.
 
-Default prompts are defined in the bootstrap layer.
+### 8.4 Offline runtime
 
-The grounded question-answering prompt has an explicit template ID and version.
+The Docker API service uses:
 
-This makes prompt changes easier to identify when interpreting execution and evaluation results.
+```text
+HF_HUB_OFFLINE=1
+TRANSFORMERS_OFFLINE=1
+```
 
-### 9.9 Immutable configuration
+Embedding and tokenizer loading are configured to use local files only.
 
-Application settings are centralized in a validated immutable settings object.
+The model-provisioning service deliberately enables network access:
 
-Configuration is resolved from the process environment rather than being scattered across infrastructure constructors.
+```text
+HF_HUB_OFFLINE=0
+TRANSFORMERS_OFFLINE=0
+```
 
-### 9.10 Explicit failure semantics
+This prevents normal API startup from unexpectedly downloading model files.
 
-RAG execution tracks operational failure stages.
+### 8.5 Provisioning verification
 
-The public API exposes sanitized failure information instead of leaking raw provider exceptions or internal diagnostics.
+Local provisioning:
 
-### 9.11 Evaluation persistence
+```bash
+python -m plugrag.infrastructure.model_provisioning
+```
 
-Evaluation execution and persistence are separate responsibilities.
+Offline verification without downloading:
 
-The application owns the evaluation repository contract, while infrastructure provides JSON persistence.
+```bash
+python -m plugrag.infrastructure.model_provisioning --check
+```
+
+The check validates that provisioned snapshots and offline runtime-loading requirements are satisfied.
+
+---
+
+## 9. Observability and Failure Handling
+
+Observability is implemented as an application capability rather than a dependency that application services must always initialize.
+
+### 9.1 Structured logging and request correlation
+
+PlugRAG uses structured application logging scoped to the application logger rather than unnecessarily modifying root logging configuration.
+
+HTTP requests support correlation through `X-Request-ID`. Request-scoped context allows logs produced during execution to be associated with the originating request.
+
+### 9.2 OpenTelemetry
+
+Telemetry is disabled by default.
+
+Enable it with:
+
+```text
+OBSERVABILITY_ENABLED=true
+```
+
+The OTLP HTTP endpoint is configured through:
+
+```text
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+```
+
+The implementation includes RAG execution and stage instrumentation, including spans and metrics. A no-op telemetry implementation is used when telemetry is disabled.
+
+Telemetry failures are designed not to turn an otherwise valid RAG execution into a failed application operation.
+
+Instrumentation avoids recording prompts, document content, retrieved evidence, generated answers, and raw exception messages. Outcome labels use bounded values rather than arbitrary user-controlled strings.
+
+An external telemetry collector is not required when observability is disabled. Collector deployment, dashboards, and alerting remain deployment responsibilities.
+
+### 9.3 Failure stages
+
+RAG failures can be associated with these application stages:
+
+- `retrieval`
+- `context_assembly`
+- `prompt_construction`
+- `generation`
+
+The public API exposes sanitized failure information rather than raw provider exceptions or internal infrastructure diagnostics.
 
 ---
 
 ## 10. Project Structure
 
-The following tree reflects the current implementation at the architectural-module level. It intentionally omits generated files, bytecode caches, virtual environments, and individual test modules.
+The following tree describes the main architectural modules. It omits generated files, bytecode caches, virtual environments, and individual test modules.
 
 ```text
 plugrag/
 │
 ├── src/
 │   └── plugrag/
-│       │
 │       ├── api/
-│       │   ├── dependencies.py
-│       │   ├── mappers.py
-│       │   ├── response_mappers.py
-│       │   ├── response_schemas.py
-│       │   ├── router.py
-│       │   └── schemas.py
-│       │
 │       ├── application/
 │       │   ├── chunking/
 │       │   ├── context/
@@ -633,8 +611,6 @@ plugrag/
 │       │   └── default_prompts.py
 │       │
 │       ├── config/
-│       │   └── settings.py
-│       │
 │       ├── domain/
 │       │   ├── exceptions/
 │       │   ├── interfaces/
@@ -645,10 +621,14 @@ plugrag/
 │       │   ├── evaluation/
 │       │   ├── llms/
 │       │   ├── loaders/
+│       │   ├── model_provisioning/
 │       │   ├── tokenizers/
 │       │   └── vectorstores/
 │       │
 │       └── observability/
+│           ├── noop_telemetry.py
+│           ├── telemetry.py
+│           └── opentelemetry/
 │
 ├── tests/
 │   ├── contract/
@@ -672,15 +652,19 @@ plugrag/
 ├── experiments/
 ├── ui/
 │
+├── .dockerignore
 ├── .env.example
 ├── .gitignore
+├── Dockerfile
+├── compose.yaml
 ├── pyproject.toml
+├── uv.lock
 └── README.md
 ```
 
-The `observability` and `ui` directories are currently placeholders, not completed implementations.
+The `contract` and `e2e` directories are organizational boundaries; comprehensive automated contract-testing and deployed-service end-to-end suites remain future work.
 
-The contract and end-to-end test directories are also placeholders at this stage.
+The `ui` directory is not an implemented browser application. Generated model-cache and local persistent-data files are excluded from the repository.
 
 ---
 
@@ -693,30 +677,39 @@ The contract and end-to-end test directories are also placeholders at this stage
 | ASGI server | Uvicorn |
 | Data validation | Pydantic |
 | Embeddings | Sentence Transformers |
-| Default embedding model | BAAI/bge-small-en-v1.5 |
+| Default embedding model | `BAAI/bge-small-en-v1.5` |
 | Tokenization | Hugging Face Transformers |
-| Default tokenizer | Qwen/Qwen2.5-0.5B |
+| Default tokenizer | `Qwen/Qwen2.5-0.5B` |
 | LLM runtime | Ollama |
-| Default generation model | qwen2.5:0.5b |
+| Default generation model | `qwen2.5:0.5b` |
 | Vector database | Qdrant |
 | Evaluation persistence | JSON |
+| Telemetry | OpenTelemetry |
+| Telemetry transport | OTLP HTTP |
+| Containerization | Docker |
+| Local orchestration | Docker Compose |
+| Dependency installation | pip and uv |
+| Dependency lockfile | `uv.lock` |
 | Testing | pytest |
-| Linting | Ruff |
+| Linting and formatting | Ruff |
 | HTTP testing | HTTPX |
 
-The project uses optional dependency groups to separate API, development, embedding, tokenizer, document-processing, and vector-storage dependencies.
+The project uses optional dependency groups to separate API, development, embedding, tokenizer, document-processing, vector-storage, and observability dependencies.
+
+The Docker image installs the locked production dependency set.
 
 ---
 
-## 12. Installation and Setup
+## 12. Installation and Local Development
 
 ### 12.1 Requirements
 
-- Python 3.11 or newer
-- Git
-- An Ollama installation
-- Sufficient memory and storage for the selected embedding and generation models
-- Network access when downloading model files for the first time, unless those files are already available locally
+- Python 3.11 or newer.
+- Git.
+- Ollama.
+- Sufficient memory and storage for the selected models.
+- Network access for first-time model provisioning.
+- Docker Engine and Docker Compose for container deployment.
 
 ### 12.2 Clone the repository
 
@@ -743,17 +736,19 @@ source .venv/bin/activate
 
 ### 12.4 Install dependencies
 
-For development and the complete currently implemented runtime stack:
+Development installation using pip:
 
 ```bash
-pip install -e ".[api,dev,embeddings,huggingface-tokenizer,documents,qdrant]"
+pip install -e ".[api,dev,embeddings,huggingface-tokenizer,documents,qdrant,observability]"
 ```
 
-For runtime dependencies without the development tools:
+Runtime installation without development tools:
 
 ```bash
-pip install -e ".[api,embeddings,huggingface-tokenizer,documents,qdrant]"
+pip install -e ".[api,embeddings,huggingface-tokenizer,documents,qdrant,observability]"
 ```
+
+The repository also includes `uv.lock` for reproducible dependency resolution with uv.
 
 ### 12.5 Configure Ollama
 
@@ -765,319 +760,269 @@ Pull the default generation model:
 ollama pull qwen2.5:0.5b
 ```
 
-Verify that Ollama is responding:
+Verify availability:
 
 ```bash
 ollama list
 ```
 
-The default service address is:
+Default local endpoint:
 
 ```text
 http://localhost:11434
 ```
 
-### 12.6 Configure environment variables
+### 12.6 Configure the environment
 
-The repository provides `.env.example` as a reference configuration template.
-
-Copy it as a starting point:
+Copy the example configuration:
 
 ```bash
 cp .env.example .env
 ```
 
-**Important:** `Settings.from_env()` reads values from the process environment. The application does not automatically parse `.env` files.
+`Settings.from_env()` reads from the process environment. It does not automatically parse `.env` files.
 
-Consequently, copying `.env.example` to `.env` is not, by itself, sufficient to inject those values into the application.
+For local Python execution in Git Bash, load the values into the shell:
 
-Use your shell, deployment tooling, or an explicitly configured environment-file loader to make the variables available to the process.
+```bash
+set -a
+source .env
+set +a
+```
 
-### 12.7 Environment configuration
+Docker Compose uses `env_file: .env` to inject configuration into its services.
 
-The current configuration reference is:
+### 12.7 Provision and verify models
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `APP_ENV` | `development` | Application environment |
-| `APP_NAME` | `PlugRAG` | Application name |
-| `LOG_LEVEL` | `INFO` | Logging level configuration |
-| `LLM_PROVIDER` | `ollama` | Supported generation provider identifier |
-| `LLM_MODEL` | `qwen2.5:0.5b` | Generation model |
-| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint |
-| `OLLAMA_TIMEOUT_SECONDS` | `120` | Provider timeout |
-| `EMBEDDING_PROVIDER` | `huggingface` | Supported embedding provider identifier |
-| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model |
-| `EMBEDDING_DIMENSIONS` | `384` | Expected vector dimension |
-| `EMBEDDING_DEVICE` | Empty | Optional embedding device |
-| `VECTOR_STORE_PROVIDER` | `qdrant` | Supported vector-store provider identifier |
-| `QDRANT_PERSIST_DIRECTORY` | `./data/qdrant` | Persistent Qdrant directory |
-| `QDRANT_COLLECTION_NAME` | `plugrag_chunks` | Qdrant collection |
-| `CHUNK_SIZE` | `500` | Chunk size |
-| `CHUNK_OVERLAP` | `100` | Chunk overlap |
-| `RETRIEVAL_TOP_K` | `5` | Default retrieval limit |
-| `CONTEXT_MAX_TOKENS` | `4096` | Context assembly token budget |
-| `TOKENIZER_MODEL` | `Qwen/Qwen2.5-0.5B` | Tokenizer model |
-| `TOKENIZER_REVISION` | Empty | Optional tokenizer revision |
-| `TOKENIZER_LOCAL_FILES_ONLY` | `true` | Restrict tokenizer loading to local files |
+Provision the required models:
 
-The settings implementation validates supported environment values and configuration invariants.
+```bash
+python -m plugrag.infrastructure.model_provisioning
+```
 
-For example, chunk overlap must remain smaller than chunk size.
+Verify the provisioned state without downloading:
 
-The current production composition uses the concrete Ollama, Sentence Transformers, Hugging Face tokenizer, and Qdrant implementations. The provider identifiers do not imply that arbitrary alternative providers can already be selected dynamically.
+```bash
+python -m plugrag.infrastructure.model_provisioning --check
+```
 
-### 12.8 Tokenizer availability
+The API runtime uses the provisioned manifest to resolve model revisions and enforce local-only loading.
 
-The tokenizer is configured with an explicit local-files-only policy.
+### 12.8 Start the API
 
-When `TOKENIZER_LOCAL_FILES_ONLY=true`, the configured tokenizer must already be available locally.
-
-If it is not available, application initialization fails rather than silently downloading model files.
-
-For reproducible deployments, configure a specific immutable tokenizer revision.
-
-### 12.9 Run the API
-
-Start the FastAPI application using its factory:
+After provisioning succeeds:
 
 ```bash
 uvicorn plugrag.bootstrap.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-The application constructs its dependency container during startup.
+The application constructs its dependency container during startup. Startup fails closed if the required model manifest is missing or invalid, model revisions cannot be resolved, or required infrastructure cannot be initialized.
 
-Startup can fail if required models, tokenizer files, vector storage, or other infrastructure cannot be initialized.
-
-The current API process should therefore be started only after its runtime dependencies have been prepared.
-
----
-
-## 13. Running the Demonstrations
-
-PlugRAG includes demonstration scripts for the implemented ingestion and RAG workflows.
-
-### Batch ingestion demonstration
-
-```bash
-python scripts/demo_batch_ingestion.py
-```
-
-This demonstrates the batch ingestion workflow.
-
-### RAG pipeline demonstration
-
-```bash
-python scripts/demo_rag_pipeline.py
-```
-
-This demonstrates the retrieval-augmented generation workflow.
-
-### Signed threshold experiment
-
-```bash
-python scripts/run_signed_threshold_experiment.py
-```
-
-This runs the signed-threshold experiment.
-
-The scripts are development and demonstration entry points. They should not be treated as production deployment commands.
-
----
-
-## 14. Testing and Quality Assurance
-
-PlugRAG uses pytest for automated testing and Ruff for linting.
-
-The test suite is organized by testing responsibility:
+API base URL:
 
 ```text
-tests/
-├── unit/
-├── integration/
-├── contract/
-└── e2e/
+http://127.0.0.1:8000
 ```
 
-### Unit tests
+Interactive API documentation:
 
-Unit tests validate individual components and application behaviour.
-
-Coverage includes areas such as:
-
-- API request and response contracts
-- Settings validation
-- Application factory
-- Dependency container
-- Context assembly
-- Prompt construction
-- Generation behaviour
-- Ollama provider behaviour
-- Retrieval
-- Evaluation metrics
-- Evaluation persistence
-- Benchmark comparison
-
-### Integration tests
-
-Integration tests verify interactions between application components.
-
-The current integration suite includes ingestion-to-chunking and RAG pipeline workflows.
-
-### Contract and end-to-end testing
-
-The contract and end-to-end test directories are currently placeholders.
-
-Their presence in the directory structure does not mean comprehensive contract or deployed-service end-to-end coverage has been completed.
-
-### Retrieval evaluation
-
-The evaluation implementation currently includes:
-
-- Precision@K
-- Recall@K
-- Reciprocal Rank@K
-- Per-case retrieval latency
-- Dataset-level metric aggregation
-- Per-case failure isolation
-- Evaluation run persistence
-- Benchmark comparison
-
-These are retrieval evaluation metrics. They should not be interpreted as a complete evaluation of generated answer correctness, faithfulness, or user satisfaction.
-
-### Quality checks
-
-Run the complete test suite:
-
-```bash
-pytest -q
+```text
+http://127.0.0.1:8000/docs
 ```
-
-Run Ruff:
-
-```bash
-ruff check .
-```
-
-Check formatting consistency:
-
-```bash
-ruff format --check .
-```
-
-Check Python compilation:
-
-```bash
-python -m compileall -q src tests scripts
-```
-
-Review whitespace and patch integrity:
-
-```bash
-git diff --check
-```
-
-The current development baseline following the configurable FastAPI serving milestone is:
-
-- **1,577 tests passed**
-- Ruff checks passed
-- Python compilation passed
-- Staged diff integrity checks passed
-
-This is a historical validation baseline for the committed implementation, not a guarantee that every future checkout or environment will reproduce the same result.
 
 ---
 
-## 15. Design Principles
+## 13. Docker Deployment
 
-PlugRAG follows several engineering principles.
+PlugRAG includes a Docker image and Docker Compose deployment that separates the API runtime from model provisioning.
 
-### Separation of concerns
+### 13.1 Services
 
-Each architectural layer has a clearly defined responsibility.
+| Service | Responsibility |
+|---|---|
+| `api` | Runs the FastAPI application and local Qdrant runtime |
+| `model-provisioner` | Downloads and verifies model assets before API startup |
 
-The API handles HTTP. Application services coordinate use cases. The domain defines contracts and models. Infrastructure implements external integrations.
+The model-provisioning service is available through the `provision` Compose profile. Provisioning is an explicit deployment step, not an automatic API startup dependency.
 
-### Dependency inversion
+### 13.2 Prerequisites
 
-High-level application workflows depend on abstractions rather than concrete infrastructure classes.
+- Docker Engine.
+- Docker Compose.
+- Ollama installed and running on the host.
+- The default generation model available in Ollama.
+- A `.env` file created from `.env.example`.
 
-### Explicit lifecycle management
+The API container connects to host Ollama through:
 
-Resources with explicit cleanup contracts are owned by the composition root and released through the application lifecycle.
+```text
+http://host.docker.internal:11434
+```
 
-### Fail-fast configuration
+The API port is published on the host loopback interface at port `18001`.
 
-Invalid configuration and incompatible infrastructure should be detected during initialization rather than producing unpredictable downstream behaviour.
+### 13.3 Build the image
 
-### Evidence preservation
+From the repository root:
 
-Evidence provenance should remain traceable from retrieval through context assembly and the public API response.
+```bash
+docker compose build api
+```
 
-### Bounded context construction
+The Dockerfile uses a multi-stage build. The builder installs the locked production dependency set, while the runtime image contains the application environment, required system libraries, and a non-root application user.
 
-The context assembly service applies a token budget and accounts for selected and excluded evidence.
+### 13.4 Provision the models
 
-### Stable external contracts
+Run the dedicated provisioner:
 
-Public HTTP schemas are separate from internal application and domain models.
+```bash
+docker compose --profile provision run --rm --no-deps model-provisioner
+```
 
-This allows the HTTP contract to evolve without exposing internal implementation details.
+This operation:
 
-### Controlled error disclosure
+- Uses the PlugRAG image.
+- Enables Hugging Face network access for provisioning.
+- Mounts the shared model-cache volume.
+- Downloads the required model snapshots.
+- Verifies offline loadability.
+- Persists the manifest after successful verification.
 
-The API exposes sanitized operational failure information rather than raw exception messages or internal provider diagnostics.
+The provisioner does not mount the Qdrant data volume.
 
-### Testability by construction
+### 13.5 Verify provisioned models
 
-Dependencies are injected explicitly so that application workflows can be exercised independently of production infrastructure.
+Run the offline check:
+
+```bash
+docker compose --profile provision run --rm --no-deps model-provisioner python -m plugrag.infrastructure.model_provisioning --check
+```
+
+This verifies the model snapshots, manifest, and offline runtime requirements without downloading models.
+
+Do not proceed with API startup if provisioning or verification fails.
+
+### 13.6 Start the API
+
+After successful provisioning and verification:
+
+```bash
+docker compose up -d api
+```
+
+Inspect service state:
+
+```bash
+docker compose ps
+```
+
+Inspect logs:
+
+```bash
+docker compose logs api
+```
+
+Follow logs continuously:
+
+```bash
+docker compose logs -f api
+```
+
+### 13.7 Verify health
+
+Liveness:
+
+```bash
+curl.exe -i http://127.0.0.1:18001/health
+```
+
+Readiness:
+
+```bash
+curl.exe -i http://127.0.0.1:18001/ready
+```
+
+The expected successful HTTP status for both checks is `200`.
+
+The Docker image health check uses `/ready`.
+
+### 13.8 Execute a live RAG request
+
+```bash
+curl.exe -i -sS --max-time 120 -X POST http://127.0.0.1:18001/v1/rag/query \
+  -H "Content-Type: application/json" \
+  -d "{\"query\":\"What does the indexed document say about the project?\"}"
+```
+
+A successful execution returns a structured RAG response.
+
+The result depends on documents already indexed in the configured Qdrant collection. This request does not itself perform document ingestion.
+
+### 13.9 Stop the deployment
+
+Stop the API service:
+
+```bash
+docker compose stop api
+```
+
+Or stop the Compose application:
+
+```bash
+docker compose down
+```
+
+**Persistent-data warning:** Do not append `-v` when you intend to preserve model snapshots and Qdrant data. Named volumes are persistent deployment state.
+
+### 13.10 Deployment lifecycle
+
+The intended operational sequence is:
+
+```text
+Build image
+    |
+    v
+Provision model snapshots
+    |
+    v
+Verify offline model loading
+    |
+    v
+Persist validated manifest
+    |
+    v
+Start API
+    |
+    v
+Validate liveness and readiness
+    |
+    v
+Execute RAG request
+```
 
 ---
 
-## 16. Current Implementation Status
+## 14. HTTP API
 
-The following table describes the current engineering state.
+PlugRAG exposes RAG execution through a FastAPI HTTP boundary.
 
-| Area | Status | Notes |
-|---|---|---|
-| Domain models and interfaces | Implemented | Core contracts and models |
-| Document ingestion | Implemented | Multi-format loader registry |
-| Chunking | Implemented | Character and batch chunking |
-| Embedding | Implemented | Sentence Transformers |
-| Vector storage | Implemented | In-memory and Qdrant |
-| Retrieval | Implemented | Similarity search and filters |
-| Context assembly | Implemented | Token-budget enforcement |
-| Prompt construction | Implemented | Versioned default prompt |
-| LLM generation | Implemented | Ollama integration |
-| RAG orchestration | Implemented | Multi-stage execution |
-| HTTP API | Implemented | FastAPI application factory |
-| Configuration | Implemented | Validated immutable settings |
-| Evaluation | Implemented | Retrieval metrics and run persistence |
-| Benchmark comparison | Implemented | Persisted evaluation comparison |
-| UI | Not implemented | Placeholder directory only |
-| Observability | Not implemented | Placeholder package only |
-| Authentication | Not implemented | No production access-control layer |
-| Containerization | Not implemented | No verified Docker deployment setup |
-| Contract testing | Not implemented | Directory placeholder |
-| End-to-end deployment testing | Not implemented | Directory placeholder |
-| Production readiness | In progress | Requires operational hardening and verification |
-
-### API endpoints
-
-The current HTTP API exposes:
+### 14.1 Endpoints
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/health` | Report HTTP process health |
+| `GET` | `/health` | Process liveness |
+| `GET` | `/ready` | Application dependency readiness |
 | `POST` | `/v1/rag/query` | Execute a RAG query |
 
-Interactive API documentation is available through FastAPI's generated OpenAPI interface while the application is running.
+Interactive API documentation is available through FastAPI's generated OpenAPI interface.
 
-### Health endpoint semantics
+### 14.2 Liveness and readiness
 
-`GET /health` reports whether the HTTP application process is responding.
+**Liveness — `GET /health`**
 
-It returns:
+Reports whether the HTTP application process is responding.
+
+Illustrative response:
 
 ```json
 {
@@ -1086,13 +1031,19 @@ It returns:
 }
 ```
 
-It does not perform a dependency readiness check.
+A successful liveness response does not prove that every dependency is usable.
 
-A successful response must not be interpreted as proof that Ollama, Qdrant, embedding models, or tokenizer resources are all operational.
+**Readiness — `GET /ready`**
 
-### RAG request example
+Reports whether application startup has completed and required runtime dependencies are ready.
+
+Readiness is intended for deployment health checks and traffic eligibility decisions. It does not establish external guarantees such as backup integrity, multi-region availability, or disaster recovery.
+
+### 14.3 RAG request
 
 `POST /v1/rag/query`
+
+Example:
 
 ```json
 {
@@ -1112,26 +1063,33 @@ A successful response must not be interpreted as proof that Ollama, Qdrant, embe
 }
 ```
 
-All fields other than `query` are optional.
+Only `query` is required. The remaining fields are optional.
 
-The request schema rejects unknown fields, invalid retrieval limits, blank queries, invalid prompt variable names, non-finite numeric values, and empty filter objects.
+The request schema validates external inputs and rejects invalid requests, including:
 
-The public API deliberately excludes provider selection, model names, vector database paths, and infrastructure configuration.
+- Blank queries.
+- Invalid retrieval limits.
+- Unknown request fields.
+- Invalid prompt variable names.
+- Non-finite numeric values.
+- Empty filter objects.
 
-### RAG response structure
+The public request does not expose provider selection, model names, vector database paths, or other infrastructure configuration.
 
-A successful response exposes a structured result containing:
+### 14.4 Response structure
 
-- Overall execution status
-- Execution duration
-- Generated answer
-- Generation metadata
-- Selected evidence
-- Excluded evidence
-- Context accounting
-- Optional sanitized failure information
+A successful response contains:
 
-A simplified successful response has the following shape:
+- Overall execution status.
+- Execution duration.
+- Generated answer.
+- Generation metadata.
+- Selected evidence.
+- Excluded evidence.
+- Context accounting.
+- Optional sanitized failure information.
+
+Illustrative response:
 
 ```json
 {
@@ -1177,158 +1135,399 @@ A simplified successful response has the following shape:
 }
 ```
 
-This is an illustrative example. It demonstrates a completed response with one selected evidence item and context accounting consistent with the evidence arrays. The token count and counter identifier are illustrative values, not measurements from a live execution.
+This is an illustrative response, not a captured production response. Durations, token counts, and identifiers are example values.
 
-The supported overall statuses are:
+### 14.5 Execution statuses and failures
 
-- `completed`
-- `incomplete`
-- `no_evidence`
-- `failed`
+| Status | Meaning |
+|---|---|
+| `completed` | RAG execution completed successfully |
+| `incomplete` | Execution produced a partial or incomplete result |
+| `no_evidence` | No usable evidence was available for generation |
+| `failed` | Execution failed at an application stage |
 
-Failure responses identify the stage at which the operation failed:
+Failure stages can include:
 
 - `retrieval`
 - `context_assembly`
 - `prompt_construction`
 - `generation`
 
-Failure responses use a controlled public error message and do not expose raw internal exception diagnostics.
+Public failure information is sanitized. Raw provider exceptions and internal infrastructure diagnostics are not exposed through the HTTP response.
 
 ---
 
-## 17. Roadmap
+## 15. Evaluation and Testing
 
-The next development phase focuses on production readiness.
+### 15.1 Demonstration scripts
 
-### Phase 1 — Documentation and project audit
+Batch ingestion:
 
-Objectives:
+```bash
+python scripts/demo_batch_ingestion.py
+```
 
-- Align documentation with the current implementation.
-- Verify installation and configuration instructions.
-- Document actual API contracts.
-- Distinguish implemented functionality from planned functionality.
-- Establish a verified project baseline.
+RAG pipeline:
 
-### Phase 2 — Operational configuration
+```bash
+python scripts/demo_rag_pipeline.py
+```
 
-Objectives:
+Signed-threshold experiment:
 
-- Review environment-specific configuration.
+```bash
+python scripts/run_signed_threshold_experiment.py
+```
+
+These scripts are development and demonstration entry points, not production deployment commands.
+
+### 15.2 Retrieval evaluation
+
+The evaluation implementation includes:
+
+- Precision@K.
+- Recall@K.
+- Reciprocal Rank@K.
+- Per-case retrieval latency.
+- Dataset-level metric aggregation.
+- Per-case failure isolation.
+- Evaluation run persistence.
+- Benchmark comparison.
+
+These metrics evaluate retrieval behaviour. They should not be interpreted as a complete evaluation of generated-answer correctness, factuality, faithfulness, or user satisfaction.
+
+### 15.3 Automated testing
+
+The test suite is organized by responsibility:
+
+```text
+tests/
+├── unit/
+├── integration/
+├── contract/
+└── e2e/
+```
+
+Unit-test coverage includes API contracts, settings validation, application lifecycle, dependency construction, model provisioning, context assembly, prompt construction, generation, retrieval, evaluation, and observability.
+
+Integration tests verify interactions between application components, including ingestion and RAG workflows and request-correlation behaviour.
+
+The contract and end-to-end directories are organizational boundaries. Comprehensive automated contract testing and a complete deployed-service end-to-end suite remain future work.
+
+A manually executed Docker deployment and live RAG request have been verified, but manual deployment verification is not equivalent to an automated deployed-service test suite.
+
+### 15.4 Quality commands
+
+Run the full test suite:
+
+```bash
+pytest -q
+```
+
+Run Ruff:
+
+```bash
+ruff check .
+```
+
+Check formatting:
+
+```bash
+ruff format --check .
+```
+
+Check Python compilation:
+
+```bash
+python -m compileall -q src tests scripts
+```
+
+Check patch whitespace:
+
+```bash
+git diff --check
+```
+
+### 15.5 Reported validation baseline
+
+The latest full regression result supplied for this development state:
+
+| Check | Result |
+|---|---|
+| Full pytest suite | 1,997 passed |
+| Ruff | Passed |
+| `git diff --check` | Passed |
+
+The test suite completed in approximately 161 seconds.
+
+This is a reported development validation result, not a guarantee that every future checkout, platform, or environment will reproduce the same result.
+
+---
+
+## 16. Configuration Reference
+
+Configuration is centralized in the immutable `Settings` object and resolved through `Settings.from_env()`.
+
+The settings module uses the standard library and does not initialize external services or infrastructure resources.
+
+### 16.1 Application
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APP_ENV` | `development` | Application environment |
+| `APP_NAME` | `PlugRAG` | Application service name |
+| `LOG_LEVEL` | `INFO` | Logging level |
+
+Supported environments: `development`, `test`, `staging`, and `production`.
+
+Supported logging levels: `DEBUG`, `INFO`, `WARNING`, `ERROR`, and `CRITICAL`.
+
+### 16.2 Generation
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `ollama` | Generation provider identifier |
+| `LLM_MODEL` | `qwen2.5:0.5b` | Generation model |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama endpoint |
+| `OLLAMA_TIMEOUT_SECONDS` | `120` | Provider timeout in seconds |
+
+### 16.3 Embeddings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EMBEDDING_PROVIDER` | `huggingface` | Embedding provider identifier |
+| `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model repository |
+| `EMBEDDING_REVISION` | Unset | Optional configured model revision |
+| `EMBEDDING_LOCAL_FILES_ONLY` | `true` | Restrict embedding loading to local files |
+| `EMBEDDING_DIMENSIONS` | `384` | Expected embedding dimension |
+| `EMBEDDING_DEVICE` | Unset | Optional embedding device |
+
+### 16.4 Vector storage
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VECTOR_STORE_PROVIDER` | `qdrant` | Vector-store provider identifier |
+| `QDRANT_PERSIST_DIRECTORY` | `./data/qdrant` | Local Qdrant persistence directory |
+| `QDRANT_COLLECTION_NAME` | `plugrag_chunks` | Collection name |
+
+### 16.5 Chunking
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CHUNK_SIZE` | `500` | Character-based chunk size |
+| `CHUNK_OVERLAP` | `100` | Character overlap between chunks |
+
+Chunk overlap must be smaller than chunk size.
+
+### 16.6 Retrieval and context
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `RETRIEVAL_TOP_K` | `5` | Default retrieval limit |
+| `CONTEXT_MAX_TOKENS` | `4096` | Context assembly token budget |
+
+### 16.7 Tokenizer
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TOKENIZER_MODEL` | `Qwen/Qwen2.5-0.5B` | Tokenizer model repository |
+| `TOKENIZER_REVISION` | Unset | Optional configured tokenizer revision |
+| `TOKENIZER_LOCAL_FILES_ONLY` | `true` | Restrict tokenizer loading to local files |
+
+### 16.8 Observability
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OBSERVABILITY_ENABLED` | `false` | Enable or disable telemetry |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4318` | OTLP HTTP collector endpoint |
+
+The endpoint must be an absolute HTTP or HTTPS URL. Credentials, query parameters, and fragments are rejected by settings validation.
+
+### 16.9 Model cache and offline runtime
+
+| Variable | Default or behaviour | Purpose |
+|---|---|---|
+| `HF_HOME` | `./data/model-cache` | Hugging Face cache root |
+| `HF_HUB_CACHE` | Derived from `HF_HOME` | Model snapshot cache |
+| `HF_HUB_OFFLINE` | Runtime-enforced | Hugging Face Hub offline policy |
+| `TRANSFORMERS_OFFLINE` | Runtime-enforced | Transformers offline policy |
+
+These variables belong to the model-provisioning and runtime environment; they are not all application `Settings` fields.
+
+The Docker runtime uses `/app/model-cache`.
+
+### 16.10 Provider boundary
+
+Current supported provider identifiers:
+
+| Category | Supported identifier |
+|---|---|
+| Generation | `ollama` |
+| Embeddings | `huggingface` |
+| Vector storage | `qdrant` |
+
+These identifiers validate supported configuration. They do not represent a general-purpose runtime plugin registry or imply that arbitrary alternative providers can be selected dynamically.
+
+---
+
+## 17. Security and Operational Boundaries
+
+PlugRAG includes controls intended to make local execution predictable and reduce accidental information exposure. These controls are not a substitute for a complete production security program.
+
+### Implemented controls
+
+- **Offline model runtime:** The Docker API service runs with Hugging Face offline flags enabled. Normal API startup is not intended to download model assets.
+- **Immutable model identity:** The manifest records provisioned model revisions. Production configuration requires immutable commit revisions.
+- **Fail-closed startup:** An absent or inconsistent model manifest prevents normal startup.
+- **Sanitized errors:** The public API does not expose raw provider exceptions or internal infrastructure diagnostics.
+- **Telemetry data minimization:** Instrumentation avoids recording prompts, document content, retrieved evidence, generated answers, and raw exception messages.
+- **Local network binding:** The Compose configuration publishes the API on `127.0.0.1:18001`.
+
+### Outstanding security and operational work
+
+Authentication, authorization, rate limiting, and multi-tenant isolation are not implemented.
+
+The supplied Compose configuration is intended for local deployment, not externally exposed production ingress.
+
+Persistent Qdrant and model-cache volumes introduce operational responsibilities, including backup, recovery, capacity management, and controlled upgrades. A persistent volume alone does not provide backup or disaster recovery.
+
+The API should not be exposed to untrusted clients without an appropriate security boundary.
+
+---
+
+## 18. Implementation Status and Roadmap
+
+### 18.1 Current implementation status
+
+| Area | Status | Notes |
+|---|---|---|
+| Domain models and interfaces | Implemented | Core contracts and models |
+| Document ingestion | Implemented | Multi-format loader registry |
+| Chunking and embedding | Implemented | Character-based and batch workflows |
+| Vector storage | Implemented | In-memory and Qdrant |
+| Retrieval | Implemented | Similarity search and filtering |
+| Context assembly | Implemented | Token-budget enforcement |
+| Prompt construction | Implemented | Versioned default prompt |
+| Generation and orchestration | Implemented | Ollama and multi-stage RAG execution |
+| HTTP API | Implemented | FastAPI application factory |
+| Configuration | Implemented | Validated immutable settings |
+| Model provisioning | Implemented | Download and offline verification |
+| Manifest validation | Implemented | Startup resolution and revision pinning |
+| Offline runtime | Implemented | Local-only model loading |
+| Evaluation | Implemented | Retrieval metrics and persistence |
+| Benchmark comparison | Implemented | Persisted evaluation comparison |
+| Logging and correlation | Implemented | Structured logging and request correlation |
+| OpenTelemetry | Implemented | Optional spans and metrics |
+| Containerization | Implemented | Dockerfile and Compose services |
+| Local deployment verification | Verified | Health, readiness, and live RAG request |
+| Automated deployed E2E suite | Outstanding | Manual verification is not an automated suite |
+| Contract testing | Outstanding | Comprehensive suite not implemented |
+| Browser UI | Outstanding | Placeholder directory |
+| Authentication and authorization | Outstanding | No production access-control layer |
+| Multi-tenant isolation | Outstanding | No tenant boundary |
+| Production alerting and dashboards | Outstanding | Collector-side operational setup remains |
+| Backup and disaster recovery | Outstanding | Procedures and recovery validation remain |
+| Production readiness | In progress | Further operational hardening required |
+
+### 18.2 Verified local deployment
+
+The following behaviours have been manually verified in the development environment:
+
+- Docker image built successfully.
+- Model provisioner executed successfully.
+- Both model snapshots passed offline runtime checks.
+- Manifest was persisted after verification.
+- API started using the provisioned model manifest.
+- API container reached healthy state.
+- `/health` returned HTTP 200.
+- `/ready` returned HTTP 200.
+- A live RAG query returned HTTP 200 with `status=completed`.
+- Existing Qdrant data was preserved during deployment verification.
+
+This demonstrates a working local deployment path. It does not establish production availability, backup integrity, horizontal scalability, security certification, or disaster recovery.
+
+### 18.3 Roadmap
+
+**Phase 1 — Documentation and engineering audit**
+
+- Keep documentation aligned with implementation.
+- Verify installation and deployment instructions.
+- Maintain accurate API contracts.
+- Review dependency and configuration boundaries.
+- Maintain a reproducible validation baseline.
+
+**Phase 2 — Operational hardening**
+
 - Define production configuration requirements.
-- Validate model and storage compatibility.
-- Establish predictable startup behaviour.
-- Document secrets and environment management.
+- Establish secrets management.
+- Review resource limits and capacity assumptions.
+- Establish backup and restoration procedures.
+- Define deployment and rollback procedures.
 
-### Phase 3 — API readiness
+**Phase 3 — API security and traffic management**
 
-Objectives:
+- Introduce authentication and authorization.
+- Define access-control boundaries.
+- Introduce rate limiting.
+- Establish request-size and timeout policies.
+- Define multi-user requirements before implementing tenant isolation.
 
-- Distinguish process health from dependency readiness.
-- Define readiness semantics.
-- Establish appropriate timeout and request-size policies.
-- Review API error handling and response stability.
-- Introduce authentication and authorization before exposing the service to untrusted clients.
+**Phase 4 — Observability operations**
 
-### Phase 4 — Containerization
+- Integrate a telemetry collector.
+- Define production dashboards and alerting thresholds.
+- Establish service-level indicators.
+- Document operational diagnosis procedures.
+- Validate telemetry behaviour under failure conditions.
 
-Objectives:
+**Phase 5 — Automated deployment verification**
 
-- Create a reproducible application image.
-- Define persistent storage handling.
-- Document model and tokenizer provisioning.
-- Define service networking.
-- Establish container startup and shutdown behaviour.
+- Add automated contract tests.
+- Add deployed-service end-to-end tests.
+- Test restart and shutdown behaviour.
+- Validate model-cache and Qdrant persistence.
+- Validate recovery procedures.
+- Automate deployment smoke checks.
 
-### Phase 5 — Observability
+**Phase 6 — Evaluation maturity**
 
-Objectives:
+- Expand retrieval evaluation datasets.
+- Establish repeatable retrieval benchmarks.
+- Evaluate generated-answer quality.
+- Introduce faithfulness and groundedness evaluation.
+- Track latency and resource usage alongside retrieval quality.
+- Establish regression criteria for model and prompt changes.
 
-- Implement structured logging.
-- Add request and execution correlation.
-- Record retrieval, context assembly, and generation timings.
-- Track operational failures.
-- Introduce metrics and tracing where appropriate.
+**Phase 7 — Product development**
 
-### Phase 6 — Deployment and operational verification
+- Implement a user interface.
+- Introduce conversation history where required.
+- Define multi-user and tenant boundaries.
+- Evaluate additional providers only when supported by explicit architectural and operational requirements.
 
-Objectives:
-
-- Define deployment architecture.
-- Establish backup and recovery procedures.
-- Validate persistent storage behaviour.
-- Add contract and end-to-end tests.
-- Verify restart and shutdown behaviour.
-- Document incident diagnosis and operational procedures.
-
-The roadmap is intentionally staged. Production readiness should be established through tested operational guarantees rather than the existence of configuration files or deployment scripts alone.
-
----
-
-## 18. Limitations and Future Engineering Work
-
-PlugRAG has a functioning RAG application and HTTP serving foundation, but it is not yet a fully hardened production platform.
-
-### Infrastructure limitations
-
-- The current production composition uses concrete Ollama, Sentence Transformers, Hugging Face tokenizer, and Qdrant adapters.
-- The provider identifiers in configuration do not yet represent a general-purpose dynamic plugin registry.
-- The default vector storage configuration uses local persistent Qdrant storage.
-- Model and tokenizer availability must be prepared for the runtime environment.
-
-### API limitations
-
-- The health endpoint reports process health rather than dependency readiness.
-- Authentication and authorization are not implemented.
-- Multi-user and multi-tenant isolation are not implemented.
-- Rate limiting and production traffic controls have not been established.
-- The API has not yet been verified through a hardened production deployment.
-
-### Observability limitations
-
-- The observability package is currently a placeholder.
-- Production-grade structured logging, metrics, tracing, and alerting are not yet implemented.
-
-### Testing limitations
-
-- Unit and integration tests exist.
-- Contract and end-to-end test directories are placeholders.
-- A complete deployed-service verification suite remains future work.
-
-### Product limitations
-
-- There is no implemented user interface.
-- Persistent conversational history is not implemented.
-- Retrieval evaluation does not yet constitute a complete LLM answer-quality evaluation framework.
-
-### Operational limitations
-
-- Containerization has not yet been implemented.
-- Backup and disaster recovery procedures are not yet established.
-- Production deployment and operational runbooks remain future work.
-
-These limitations are explicit engineering work items, not capabilities that should be assumed from the current architecture.
+Production readiness should be demonstrated through tested operational guarantees rather than inferred from architecture diagrams or deployment configuration.
 
 ---
 
-## 19. Engineering Philosophy
+## 19. Limitations
 
-PlugRAG is built around the principle that a reliable RAG platform requires more than connecting an embedding model to a vector database and an LLM.
+PlugRAG has a functioning RAG application and a verified local deployment foundation. It is not yet a fully hardened production platform.
 
-A robust system needs explicit boundaries, predictable execution, controlled configuration, evidence provenance, meaningful evaluation, and operational discipline.
+| Area | Current limitation |
+|---|---|
+| Provider architecture | Runtime composition uses concrete Ollama, Sentence Transformers, Hugging Face tokenizer, and Qdrant adapters |
+| Provider selection | Configuration identifiers do not provide a general-purpose dynamic provider registry |
+| Storage | Default vector storage is local persistent Qdrant |
+| Model execution | Explicit provisioning is required before offline API startup |
+| API security | Authentication, authorization, and production rate limiting are not implemented |
+| Multi-tenancy | Multi-user and tenant isolation are not implemented |
+| Observability operations | Collector deployment, dashboards, alerting, and response procedures remain outstanding |
+| Testing | Comprehensive contract and deployed-service end-to-end suites remain future work |
+| Product | No browser UI or persistent conversational history is implemented |
+| Evaluation | Retrieval metrics do not constitute a complete generated-answer quality framework |
+| Operations | Backup, disaster recovery, production deployment architecture, and service-level objectives remain outstanding |
 
-The project therefore prioritizes:
-
-- Architectural clarity over unnecessary abstraction
-- Explicit dependencies over hidden coupling
-- Testable application services over tightly integrated pipelines
-- Evidence-grounded generation over unsupported answers
-- Measurable retrieval behaviour over anecdotal quality claims
-- Controlled resource ownership over implicit lifecycle assumptions
-- Verified production capabilities over premature production-readiness claims
-
-The intended result is a maintainable RAG platform that can evolve from a local-first engineering system into a dependable production service without abandoning its architectural foundations.
+These limitations are explicit engineering work items. They should not be assumed to be solved by the current architecture or local deployment.
 
 ---
 
