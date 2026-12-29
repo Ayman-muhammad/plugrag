@@ -1,0 +1,33 @@
+.workspace-nav-group {
+    display: grid;
+    gap: 10px;
+  }
+
+  .workspace-nav-button {
+    width: 100%;
+    appearance: none;
+    background: transparent;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+  }
+
+  .workspace-nav-button:hover:not(.workspace-nav-item--active) {
+    border-color: #e6e9e1;
+    background: #f5f6f1;
+    color: #294536;
+  }
+
+  .workspace-nav-button:focus-visible {
+    outline: 3px solid rgb(43 130 89 / 35%);
+    outline-offset: 3px;
+  }
+
+  @media (max-width: 680px) {
+    .workspace-nav-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+    }
+  }

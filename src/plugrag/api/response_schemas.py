@@ -1,7 +1,10 @@
 """
 Public HTTP response schemas for the PlugRAG API.
 
-These models define the external response contract for POST /v1/rag/query.
+These models define the external response contracts for:
+    - POST /v1/rag/query
+    - POST /v1/documents
+
 They are deliberately separate from application result models.
 
 Responsibilities:
@@ -12,6 +15,8 @@ Responsibilities:
     - Support only artifacts that were successfully produced before a failure.
     - Prevent internal prompts and raw exception diagnostics from becoming
       part of the public HTTP contract.
+    - Represent document-upload outcomes without exposing internal paths
+      or raw exception messages.
 
 The response mapper is responsible for translating application results
 into these models and for converting immutable internal metadata into
@@ -510,8 +515,168 @@ class RAGQueryResponse(APIResponseModel):
             )
 
 
+# ---------------------------------------------------------------------------
+# Document upload responses
+# ---------------------------------------------------------------------------
+
+
+class DocumentUploadErrorResponse(APIResponseModel):
+    """
+    Sanitized error information for an individual uploaded file.
+
+    Error codes are stable public classifications. Raw exception messages,
+    filesystem paths, and infrastructure diagnostics are never exposed.
+    """
+
+    code: Literal[
+        "unsupported_file_type",
+        "file_too_large",
+        "storage_failed",
+        "indexing_failed",
+    ]
+
+    message: str = Field(min_length=1)
+
+
+class DocumentUploadFileResponse(APIResponseModel):
+    """
+    Public indexing outcome for one uploaded document.
+
+    The filename is display metadata only. Stored filesystem names and
+    paths are deliberately excluded from this response.
+    """
+
+    filename: str = Field(min_length=1)
+
+    status: Literal[
+        "indexed",
+        "partial_success",
+        "skipped",
+        "failed",
+        "rejected",
+    ]
+
+    chunks_created: int = Field(ge=0)
+    chunks_embedded: int = Field(ge=0)
+    chunks_indexed: int = Field(ge=0)
+
+    duration_ms: float = Field(ge=0)
+
+    error: DocumentUploadErrorResponse | None = None
+
+    @model_validator(mode="after")
+    def validate_upload_file_result(self) -> DocumentUploadFileResponse:
+        """Enforce consistent counts and error information for each file."""
+
+        if self.chunks_embedded > self.chunks_created:
+            raise ValueError(
+                "chunks_embedded cannot exceed chunks_created."
+            )
+
+        if self.chunks_indexed > self.chunks_embedded:
+            raise ValueError(
+                "chunks_indexed cannot exceed chunks_embedded."
+            )
+
+        if self.status in {"failed", "rejected"}:
+            if self.error is None:
+                raise ValueError(
+                    "Failed and rejected uploads require error information."
+                )
+        elif self.error is not None:
+            raise ValueError(
+                "Successful and skipped uploads cannot contain error information."
+            )
+
+        if self.status == "rejected" and any(
+            (
+                self.chunks_created,
+                self.chunks_embedded,
+                self.chunks_indexed,
+            )
+        ):
+            raise ValueError(
+                "Rejected uploads cannot report processed chunks."
+            )
+
+        if self.status == "skipped" and self.chunks_indexed != 0:
+            raise ValueError(
+                "Skipped uploads cannot report indexed chunks."
+            )
+
+        if self.status == "indexed" and not (
+            self.chunks_created
+            == self.chunks_embedded
+            == self.chunks_indexed
+        ):
+            raise ValueError(
+                "Indexed uploads require all created chunks "
+                "to be embedded and indexed."
+            )
+
+        if self.status == "partial_success" and self.chunks_indexed <= 0:
+            raise ValueError(
+                "Partial-success uploads require indexed chunks."
+            )
+
+        return self
+
+
+class DocumentUploadResponse(APIResponseModel):
+    """
+    Aggregate response for POST /v1/documents.
+
+    Each file has an independent outcome. Aggregate counts are derived
+    from the per-file statuses and must account for every submitted file.
+    """
+
+    total_files: int = Field(ge=0)
+
+    indexed_count: int = Field(ge=0)
+    partial_success_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    failed_count: int = Field(ge=0)
+    rejected_count: int = Field(ge=0)
+
+    files: list[DocumentUploadFileResponse]
+
+    @model_validator(mode="after")
+    def validate_upload_aggregate(self) -> DocumentUploadResponse:
+        """Ensure aggregate counts match the individual file results."""
+
+        if self.total_files != len(self.files):
+            raise ValueError(
+                "total_files must match the number of file results."
+            )
+
+        expected_counts = {
+            "indexed_count": "indexed",
+            "partial_success_count": "partial_success",
+            "skipped_count": "skipped",
+            "failed_count": "failed",
+            "rejected_count": "rejected",
+        }
+
+        for field_name, file_status in expected_counts.items():
+            actual_count = sum(
+                result.status == file_status
+                for result in self.files
+            )
+
+            if getattr(self, field_name) != actual_count:
+                raise ValueError(
+                    f"{field_name} must match the number of "
+                    f"{file_status} file results."
+                )
+
+        return self
+
+
 __all__ = [
     "ContextAccountingResponse",
+    "DocumentUploadErrorResponse",
+    "DocumentUploadFileResponse",
+    "DocumentUploadResponse",
     "EvidenceResponse",
     "ExcludedEvidenceResponse",
     "FailureResponse",

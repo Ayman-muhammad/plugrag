@@ -115,9 +115,6 @@ def _validate_otlp_endpoint(value: str) -> None:
 
     try:
         parsed = urlsplit(value)
-
-        # Accessing hostname and port performs additional validation
-        # for malformed authorities and invalid port declarations.
         hostname = parsed.hostname
         port = parsed.port
 
@@ -210,6 +207,15 @@ class Settings:
     vector_store_provider: str = "qdrant"
     qdrant_persist_directory: Path = Path("./data/qdrant")
     qdrant_collection_name: str = "plugrag_chunks"
+
+    # ------------------------------------------------------------------
+    # Document storage and uploads
+    # ------------------------------------------------------------------
+
+    document_storage_directory: Path = Path("./data/documents")
+    max_upload_request_bytes: int = 104857600
+    max_upload_file_bytes: int = 52428800
+    max_upload_files: int = 10
 
     # ------------------------------------------------------------------
     # Document chunking
@@ -340,10 +346,46 @@ class Settings:
             self.qdrant_persist_directory.expanduser(),
         )
 
+        if not isinstance(self.document_storage_directory, Path):
+            raise TypeError("document_storage_directory must be a Path.")
+
+        # pathlib.Path("") is normalized to Path(".") before it reaches
+        # this dataclass. Reject "." as well so an empty path cannot be
+        # silently accepted as the document-storage directory.
+        if str(self.document_storage_directory).strip() in {"", "."}:
+            raise ValueError(
+                "document_storage_directory must not be empty."
+            )
+
+        object.__setattr__(
+            self,
+            "document_storage_directory",
+            self.document_storage_directory.expanduser(),
+        )
+
         self._validate_non_empty_string(
             "qdrant_collection_name",
             self.qdrant_collection_name,
         )
+
+        self._validate_positive_integer(
+            "max_upload_request_bytes",
+            self.max_upload_request_bytes,
+        )
+        self._validate_positive_integer(
+            "max_upload_file_bytes",
+            self.max_upload_file_bytes,
+        )
+        self._validate_positive_integer(
+            "max_upload_files",
+            self.max_upload_files,
+        )
+
+        if self.max_upload_file_bytes > self.max_upload_request_bytes:
+            raise ValueError(
+                "max_upload_file_bytes must not exceed "
+                "max_upload_request_bytes."
+            )
 
         self._validate_positive_integer("chunk_size", self.chunk_size)
 
@@ -544,6 +586,25 @@ class Settings:
             qdrant_collection_name=get(
                 "QDRANT_COLLECTION_NAME",
                 "plugrag_chunks",
+            ),
+
+            document_storage_directory=Path(
+                get(
+                    "DOCUMENT_STORAGE_DIRECTORY",
+                    "./data/documents",
+                )
+            ),
+            max_upload_request_bytes=_parse_int(
+                "MAX_UPLOAD_REQUEST_BYTES",
+                get("MAX_UPLOAD_REQUEST_BYTES", "104857600"),
+            ),
+            max_upload_file_bytes=_parse_int(
+                "MAX_UPLOAD_FILE_BYTES",
+                get("MAX_UPLOAD_FILE_BYTES", "52428800"),
+            ),
+            max_upload_files=_parse_int(
+                "MAX_UPLOAD_FILES",
+                get("MAX_UPLOAD_FILES", "10"),
             ),
 
             chunk_size=_parse_int(

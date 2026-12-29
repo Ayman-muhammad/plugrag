@@ -176,6 +176,91 @@ class InMemoryVectorStore:
         with self._lock:
             return self._records.pop(chunk_id, None) is not None
 
+    def delete_by_document_id(self, document_id: str) -> None:
+        """
+        Delete every stored chunk belonging to one document.
+
+        The operation is performed under the store lock so that
+        other public store operations cannot observe a partially
+        completed document deletion.
+
+        The embedding model and dimension configuration remain
+        established. Only clear() resets store configuration.
+
+        Deleting an unknown document ID is a no-op.
+        """
+
+        self._validate_document_id(document_id)
+
+        with self._lock:
+            matching_chunk_ids = [
+                chunk_id
+                for chunk_id, embedded_chunk in self._records.items()
+                if embedded_chunk.chunk.document_id == document_id
+            ]
+
+            for chunk_id in matching_chunk_ids:
+                del self._records[chunk_id]
+
+    def delete_by_source_path(self, source_path: str) -> None:
+        """
+        Delete every stored chunk originating from one source file.
+
+        Source identity is read from the nested ingestion metadata:
+
+            chunk.metadata["ingestion"]["source_path"]
+
+        Exact string equality is used. The supplied path is not
+        resolved, normalized, or otherwise transformed.
+
+        The operation is performed under the store lock so that
+        other public store operations cannot observe a partially
+        completed source deletion.
+
+        The embedding model and dimension configuration remain
+        established. Only clear() resets store configuration.
+
+        Deleting an unknown source path is a no-op.
+        """
+
+        self._validate_source_path(source_path)
+
+        with self._lock:
+            matching_chunk_ids = [
+                chunk_id
+                for chunk_id, embedded_chunk in self._records.items()
+                if self._get_source_path(embedded_chunk) == source_path
+            ]
+
+            for chunk_id in matching_chunk_ids:
+                del self._records[chunk_id]
+
+    @staticmethod
+    def _get_source_path(embedded_chunk: EmbeddedChunk) -> str | None:
+        """
+        Safely retrieve a chunk's source path from ingestion metadata.
+
+        Records without valid nested ingestion metadata are treated
+        as having no source path and are not matched.
+        """
+
+        metadata = embedded_chunk.chunk.metadata
+
+        if not isinstance(metadata, dict):
+            return None
+
+        ingestion_metadata = metadata.get("ingestion")
+
+        if not isinstance(ingestion_metadata, dict):
+            return None
+
+        source_path = ingestion_metadata.get("source_path")
+
+        if not isinstance(source_path, str):
+            return None
+
+        return source_path
+
     def search(
         self,
         query_vector: Sequence[float],
@@ -348,6 +433,26 @@ class InMemoryVectorStore:
 
         if not chunk_id.strip():
             raise ValueError("Chunk ID cannot be empty.")
+
+    @staticmethod
+    def _validate_document_id(document_id: str) -> None:
+        """Validate a document identifier."""
+
+        if not isinstance(document_id, str):
+            raise TypeError("Document ID must be a string.")
+
+        if not document_id.strip():
+            raise ValueError("Document ID cannot be empty.")
+
+    @staticmethod
+    def _validate_source_path(source_path: str) -> None:
+        """Validate a source file path."""
+
+        if not isinstance(source_path, str):
+            raise TypeError("Source path must be a string.")
+
+        if not source_path.strip():
+            raise ValueError("Source path cannot be empty.")
 
     @staticmethod
     def _validate_vector(

@@ -1,4 +1,3 @@
-
 """Integration tests for the complete PlugRAG retrieval-augmented pipeline.
 
 These tests exercise real application services and a real in-memory Qdrant

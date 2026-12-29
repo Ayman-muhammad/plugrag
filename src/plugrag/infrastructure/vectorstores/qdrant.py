@@ -12,6 +12,8 @@ Capabilities:
     - Exact-match payload filtering.
     - Inclusive minimum similarity score filtering.
     - Batch upserts after complete input validation.
+    - Document-level chunk deletion.
+    - Source-file-level chunk deletion.
     - Read-only collection availability checks.
     - Explicit resource ownership and lifecycle management.
 
@@ -300,6 +302,26 @@ class QdrantVectorStore(VectorStore):
         """Convert an application chunk ID into a stable Qdrant UUID."""
 
         return str(uuid5(_CHUNK_UUID_NAMESPACE, chunk_id))
+
+    @staticmethod
+    def _validate_document_id(document_id: str) -> None:
+        """Validate a document identifier."""
+
+        if not isinstance(document_id, str):
+            raise TypeError("Document ID must be a string.")
+
+        if not document_id.strip():
+            raise ValueError("Document ID cannot be empty.")
+
+    @staticmethod
+    def _validate_source_path(source_path: str) -> None:
+        """Validate a source file path."""
+
+        if not isinstance(source_path, str):
+            raise TypeError("Source path must be a string.")
+
+        if not source_path.strip():
+            raise ValueError("Source path cannot be empty.")
 
     @staticmethod
     def _build_query_filter(
@@ -633,6 +655,97 @@ class QdrantVectorStore(VectorStore):
         )
 
         return True
+
+    def delete_by_document_id(self, document_id: str) -> None:
+        """Delete every stored chunk belonging to one document.
+
+        Qdrant performs this operation using a native payload filter.
+        It does not retrieve every point or require application-side
+        iteration over the collection.
+
+        The document ID is matched exactly against the document_id
+        payload field stored with each chunk.
+
+        Deleting an unknown document ID is a no-op.
+
+        Args:
+            document_id:
+                Stable identifier of the document whose chunks should
+                be deleted.
+
+        Raises:
+            TypeError:
+                If document_id is not a string.
+            ValueError:
+                If document_id is empty or contains only whitespace.
+
+        Recognized Qdrant API and SQLite operational failures are
+        translated by _OperationalQdrantClient into VectorStoreError.
+        """
+
+        self._validate_document_id(document_id)
+
+        self._client.delete(
+            collection_name=self._collection_name,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="document_id",
+                            match=models.MatchValue(value=document_id),
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
+
+    def delete_by_source_path(self, source_path: str) -> None:
+        """Delete every stored chunk originating from one source file.
+
+        Qdrant performs this operation using a native nested payload filter.
+        It does not retrieve every point or require application-side
+        iteration over the collection.
+
+        The source path is matched exactly against:
+
+            metadata.ingestion.source_path
+
+        This removes chunks from every extracted document produced
+        from the same uploaded file.
+
+        Deleting an unknown source path is a no-op.
+
+        Args:
+            source_path:
+                Exact stored source path associated with the uploaded file.
+
+        Raises:
+            TypeError:
+                If source_path is not a string.
+            ValueError:
+                If source_path is empty or contains only whitespace.
+
+        Recognized Qdrant API and SQLite operational failures are
+        translated by _OperationalQdrantClient into VectorStoreError.
+        """
+
+        self._validate_source_path(source_path)
+
+        self._client.delete(
+            collection_name=self._collection_name,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="metadata.ingestion.source_path",
+                            match=models.MatchValue(value=source_path),
+                        )
+                    ]
+                )
+            ),
+            wait=True,
+        )
 
     def search(
         self,

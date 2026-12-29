@@ -60,6 +60,49 @@ class VectorStore(Protocol):
         Returns True when a record was deleted, otherwise False.
         """
 
+    def delete_by_document_id(self, document_id: str) -> None:
+        """
+        Delete every stored chunk belonging to one document.
+
+        Implementations must use the document_id associated with each
+        stored chunk to identify records for deletion.
+
+        Deleting an unknown document ID must be a no-op.
+
+        Raises:
+            TypeError:
+                If document_id is not a string.
+            ValueError:
+                If document_id is empty or contains only whitespace.
+
+        This operation must not delete chunks belonging to other documents.
+        """
+
+    def delete_by_source_path(self, source_path: str) -> None:
+        """
+        Delete every stored chunk originating from one source file.
+
+        Implementations must match the exact source_path stored in each
+        chunk's nested ingestion metadata:
+
+            metadata["ingestion"]["source_path"]
+
+        This operation is intended to remove all extracted documents
+        and chunks produced from one uploaded file.
+
+        Deleting an unknown source path must be a no-op.
+
+        Raises:
+            TypeError:
+                If source_path is not a string.
+            ValueError:
+                If source_path is empty or contains only whitespace.
+
+        This operation must not delete chunks belonging to other
+        source paths. Implementations must not resolve, normalize, or
+        otherwise transform the supplied path before matching.
+        """
+
     def search(
         self,
         query_vector: Sequence[float],

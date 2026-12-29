@@ -4,6 +4,8 @@ Application service for vector indexing and semantic retrieval.
 Responsibilities:
     - Validate embedded chunks before indexing.
     - Enforce embedding model consistency.
+    - Delete all indexed chunks belonging to one document.
+    - Delete all indexed chunks originating from one source file.
     - Embed natural-language search queries.
     - Validate optional retrieval filters and score thresholds.
     - Delegate persistence, filtering, and similarity ranking to VectorStore.
@@ -26,7 +28,7 @@ from plugrag.domain.models import (
 
 class VectorStoreService:
     """
-    Coordinate vector indexing and semantic search.
+    Coordinate vector indexing, deletion, and semantic search.
 
     Args:
         vector_store:
@@ -37,6 +39,12 @@ class VectorStoreService:
             Exact model identity used for both indexing and querying.
 
     Indexing accepts already-generated EmbeddedChunk objects.
+
+    Document deletion operates on the document ID shared by its chunks.
+
+    Source deletion operates on the exact source path preserved in
+    each chunk's ingestion provenance metadata.
+
     Querying generates an embedding from the supplied natural-language
     query using the configured embedder.
     """
@@ -107,6 +115,78 @@ class VectorStoreService:
         self._vector_store.upsert_many(batch)
 
         return len(batch)
+
+    def delete_document(self, document_id: str) -> None:
+        """
+        Delete every indexed chunk belonging to one document.
+
+        The operation delegates to the VectorStore contract, allowing
+        each storage adapter to implement deletion using its native
+        capabilities.
+
+        Deleting an unknown document ID is a no-op.
+
+        Args:
+            document_id:
+                Non-empty document identifier shared by its indexed chunks.
+
+        Raises:
+            TypeError:
+                If document_id is not a string.
+            ValueError:
+                If document_id is empty or contains only whitespace.
+            VectorStoreError:
+                If the underlying storage adapter reports an operational
+                failure.
+        """
+
+        if not isinstance(document_id, str):
+            raise TypeError("Document ID must be a string.")
+
+        if not document_id.strip():
+            raise ValueError("Document ID cannot be empty.")
+
+        self._vector_store.delete_by_document_id(document_id)
+
+    def delete_source_path(self, source_path: str) -> None:
+        """
+        Delete every indexed chunk originating from one source file.
+
+        A single uploaded file may produce multiple extracted documents,
+        each with its own document ID. Deleting by source path removes
+        the chunks belonging to all those extracted documents.
+
+        The exact source path is matched against the ingestion provenance
+        stored in each chunk:
+
+            metadata["ingestion"]["source_path"]
+
+        The service does not resolve, normalize, or otherwise modify
+        the path. Callers must supply the exact path used during ingestion.
+
+        Deleting an unknown source path is a no-op.
+
+        Args:
+            source_path:
+                Exact, non-empty source path associated with the file.
+
+        Raises:
+            TypeError:
+                If source_path is not a string.
+            ValueError:
+                If source_path is empty or contains only whitespace.
+            VectorStoreError:
+                If the underlying storage adapter reports an operational
+                failure.
+        """
+
+        if not isinstance(source_path, str):
+            raise TypeError("Source path must be a string.")
+
+        if not source_path.strip():
+            raise ValueError("Source path cannot be empty.")
+
+        self._vector_store.delete_by_source_path(source_path)
 
     @staticmethod
     def _validate_min_score(min_score: float | None) -> float | None:

@@ -99,6 +99,27 @@ def test_qdrant_api_failure_is_translated_during_search(
     assert exc_info.value.__cause__ is original_error
 
 
+def test_qdrant_api_failure_is_translated_during_document_deletion(
+    store,
+    client,
+    monkeypatch,
+):
+    original_error = ApiException(
+        "simulated document deletion API failure"
+    )
+
+    def fail_delete(*args, **kwargs):
+        raise original_error
+
+    monkeypatch.setattr(client, "delete", fail_delete)
+
+    with pytest.raises(VectorStoreError) as exc_info:
+        store.delete_by_document_id("operational-document")
+
+    assert isinstance(exc_info.value, PlugRAGOperationalError)
+    assert exc_info.value.__cause__ is original_error
+
+
 def test_local_sqlite_failure_is_translated(
     store,
     client,
