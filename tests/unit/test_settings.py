@@ -21,12 +21,8 @@ def test_default_settings_are_valid() -> None:
     assert settings.app_name == "PlugRAG"
     assert settings.log_level == "INFO"
 
-    # Observability defaults.
     assert settings.observability_enabled is False
-    assert (
-        settings.otel_exporter_otlp_endpoint
-        == "http://localhost:4318"
-    )
+    assert settings.otel_exporter_otlp_endpoint == "http://localhost:4318"
 
     assert settings.llm_provider == "ollama"
     assert settings.llm_model == "qwen2.5:0.5b"
@@ -38,6 +34,12 @@ def test_default_settings_are_valid() -> None:
 
     assert settings.vector_store_provider == "qdrant"
     assert settings.qdrant_collection_name == "plugrag_chunks"
+
+    assert settings.document_storage_directory == Path("./data/documents")
+
+    assert settings.max_upload_request_bytes == 104857600
+    assert settings.max_upload_file_bytes == 52428800
+    assert settings.max_upload_files == 10
 
     assert settings.chunk_size == 500
     assert settings.chunk_overlap == 100
@@ -72,6 +74,10 @@ def test_environment_variables_are_mapped_correctly() -> None:
             "VECTOR_STORE_PROVIDER": "qdrant",
             "QDRANT_PERSIST_DIRECTORY": "./test-data/qdrant",
             "QDRANT_COLLECTION_NAME": "test_chunks",
+            "DOCUMENT_STORAGE_DIRECTORY": "./test-data/documents",
+            "MAX_UPLOAD_REQUEST_BYTES": "209715200",
+            "MAX_UPLOAD_FILE_BYTES": "104857600",
+            "MAX_UPLOAD_FILES": "20",
             "CHUNK_SIZE": "600",
             "CHUNK_OVERLAP": "120",
             "RETRIEVAL_TOP_K": "8",
@@ -97,6 +103,14 @@ def test_environment_variables_are_mapped_correctly() -> None:
     assert settings.embedding_device == "cpu"
     assert settings.qdrant_persist_directory == Path("./test-data/qdrant")
     assert settings.qdrant_collection_name == "test_chunks"
+    assert settings.document_storage_directory == Path(
+        "./test-data/documents"
+    )
+
+    assert settings.max_upload_request_bytes == 209715200
+    assert settings.max_upload_file_bytes == 104857600
+    assert settings.max_upload_files == 20
+
     assert settings.chunk_size == 600
     assert settings.chunk_overlap == 120
     assert settings.retrieval_top_k == 8
@@ -107,6 +121,200 @@ def test_environment_variables_are_mapped_correctly() -> None:
         == "0123456789abcdef0123456789abcdef01234567"
     )
     assert settings.tokenizer_local_files_only is True
+
+
+# ---------------------------------------------------------------------------
+# Document storage configuration
+# ---------------------------------------------------------------------------
+
+
+def test_default_document_storage_directory() -> None:
+    """Document storage should have a stable default location."""
+
+    settings = Settings.from_env({})
+
+    assert settings.document_storage_directory == Path("./data/documents")
+
+
+def test_document_storage_directory_is_mapped_from_environment() -> None:
+    """The document storage environment variable should be respected."""
+
+    directory = Path("./custom-data/uploads")
+
+    settings = Settings.from_env(
+        {"DOCUMENT_STORAGE_DIRECTORY": str(directory)}
+    )
+
+    assert settings.document_storage_directory == directory
+
+
+def test_document_storage_directory_must_be_a_path_instance() -> None:
+    """Direct construction must preserve the declared Path contract."""
+
+    with pytest.raises(
+        TypeError,
+        match="document_storage_directory must be a Path",
+    ):
+        Settings(
+            document_storage_directory="./data/documents"  # type: ignore[arg-type]
+        )
+
+
+def test_document_storage_directory_cannot_be_empty() -> None:
+    """An empty Path must not be accepted as a storage location."""
+
+    with pytest.raises(
+        ValueError,
+        match="document_storage_directory must not be empty",
+    ):
+        Settings(document_storage_directory=Path(""))
+
+
+def test_document_storage_directory_expands_user_home(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Home-directory references should be expanded during validation."""
+
+    monkeypatch.setenv("HOME", "/tmp/plugrag-test-home")
+
+    settings = Settings(
+        document_storage_directory=Path("~/plugrag-documents")
+    )
+
+    assert settings.document_storage_directory == Path(
+        "~/plugrag-documents"
+    ).expanduser()
+
+
+def test_document_storage_directory_is_not_created_when_loading_settings(
+    tmp_path: Path,
+) -> None:
+    """Settings loading must not create document storage directories."""
+
+    storage_path = tmp_path / "documents"
+
+    settings = Settings.from_env(
+        {"DOCUMENT_STORAGE_DIRECTORY": str(storage_path)}
+    )
+
+    assert settings.document_storage_directory == storage_path
+    assert not storage_path.exists()
+
+
+def test_document_storage_directory_is_immutable() -> None:
+    """The storage location must remain immutable after construction."""
+
+    settings = Settings()
+
+    with pytest.raises(FrozenInstanceError):
+        settings.document_storage_directory = Path("./other-documents")
+
+
+# ---------------------------------------------------------------------------
+# Document upload configuration
+# ---------------------------------------------------------------------------
+
+
+def test_default_upload_limits_are_valid() -> None:
+    """Upload limits should have safe, documented defaults."""
+
+    settings = Settings.from_env({})
+
+    assert settings.max_upload_request_bytes == 104857600
+    assert settings.max_upload_file_bytes == 52428800
+    assert settings.max_upload_files == 10
+
+
+def test_upload_limits_are_mapped_from_environment() -> None:
+    """Upload environment values should be parsed as integers."""
+
+    settings = Settings.from_env(
+        {
+            "MAX_UPLOAD_REQUEST_BYTES": "209715200",
+            "MAX_UPLOAD_FILE_BYTES": "104857600",
+            "MAX_UPLOAD_FILES": "20",
+        }
+    )
+
+    assert settings.max_upload_request_bytes == 209715200
+    assert settings.max_upload_file_bytes == 104857600
+    assert settings.max_upload_files == 20
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("MAX_UPLOAD_REQUEST_BYTES", "invalid"),
+        ("MAX_UPLOAD_FILE_BYTES", "invalid"),
+        ("MAX_UPLOAD_FILES", "invalid"),
+    ],
+)
+def test_invalid_upload_integer_environment_values_are_rejected(
+    variable: str,
+    value: str,
+) -> None:
+    with pytest.raises(ValueError):
+        Settings.from_env({variable: value})
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("max_upload_request_bytes", 0),
+        ("max_upload_request_bytes", -1),
+        ("max_upload_file_bytes", 0),
+        ("max_upload_file_bytes", -1),
+        ("max_upload_files", 0),
+        ("max_upload_files", -1),
+    ],
+)
+def test_upload_limits_must_be_positive(
+    field: str,
+    value: int,
+) -> None:
+    with pytest.raises(ValueError):
+        Settings(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "max_upload_request_bytes",
+        "max_upload_file_bytes",
+        "max_upload_files",
+    ],
+)
+def test_upload_limits_must_be_integers(field: str) -> None:
+    with pytest.raises(TypeError):
+        Settings(**{field: True})
+
+
+def test_upload_file_limit_cannot_exceed_request_limit() -> None:
+    with pytest.raises(
+        ValueError,
+        match="max_upload_file_bytes must not exceed max_upload_request_bytes",
+    ):
+        Settings(
+            max_upload_request_bytes=1024,
+            max_upload_file_bytes=2048,
+        )
+
+
+def test_upload_file_limit_can_equal_request_limit() -> None:
+    settings = Settings(
+        max_upload_request_bytes=1024,
+        max_upload_file_bytes=1024,
+    )
+
+    assert settings.max_upload_request_bytes == 1024
+    assert settings.max_upload_file_bytes == 1024
+
+
+def test_upload_limits_are_immutable() -> None:
+    settings = Settings()
+
+    with pytest.raises(FrozenInstanceError):
+        settings.max_upload_files = 20
 
 
 # ---------------------------------------------------------------------------

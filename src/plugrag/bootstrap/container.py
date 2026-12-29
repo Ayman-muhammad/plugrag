@@ -8,6 +8,8 @@ Responsibilities:
     - Construct production infrastructure adapters.
     - Validate compatibility between embedding model and vector storage.
     - Wire infrastructure adapters into application services.
+    - Compose document ingestion, chunking, and embedding.
+    - Compose document indexing and storage cleanup.
     - Compose internal dependency diagnostics.
     - Own the lifecycle of resources that expose explicit cleanup methods.
     - Roll back partially completed construction when initialization fails.
@@ -26,15 +28,37 @@ from __future__ import annotations
 
 from contextlib import suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 
+from plugrag.application.chunking.batch_chunker import BatchChunker
+from plugrag.application.chunking.character_chunker import CharacterChunker
 from plugrag.application.context.context_assembly_policy import (
     ContextAssemblyPolicy,
 )
 from plugrag.application.context.context_assembly_service import (
     ContextAssemblyService,
 )
+from plugrag.application.embeddings.batch_embedding_service import (
+    BatchEmbeddingService,
+)
 from plugrag.application.generation.rag_orchestration_service import (
     RAGOrchestrationService,
+)
+from plugrag.application.ingestion.batch_ingestor import BatchIngestor
+from plugrag.application.ingestion.default_registry import (
+    build_default_loader_registry,
+)
+from plugrag.application.ingestion.document_indexing_service import (
+    DocumentIndexingService,
+)
+from plugrag.application.ingestion.loader_registry import (
+    DocumentLoaderRegistry,
+)
+from plugrag.application.pipeline.ingestion_chunking_embedding_pipeline import (
+    IngestionChunkingEmbeddingPipeline,
+)
+from plugrag.application.pipeline.ingestion_chunking_pipeline import (
+    IngestionChunkingPipeline,
 )
 from plugrag.application.prompts.prompt_construction_service import (
     PromptConstructionService,
@@ -59,6 +83,17 @@ from plugrag.infrastructure.vectorstores.qdrant import QdrantVectorStore
 from plugrag.observability.telemetry import Telemetry
 
 
+def _remove_stored_document(path: Path) -> None:
+    """
+    Remove one stored upload without failing when it is already absent.
+
+    The document-indexing service receives this callback rather than
+    depending directly on a filesystem storage implementation.
+    """
+
+    path.unlink(missing_ok=True)
+
+
 @dataclass(slots=True)
 class PlugRAGContainer:
     """
@@ -78,17 +113,28 @@ class PlugRAGContainer:
     Telemetry is injected into the orchestration service but remains
     owned by the application factory. It is deliberately not a container
     resource and is never initialized or shut down here.
+
+    The document loader registry is shared by the ingestion pipeline
+    and the HTTP upload interface. It is retained here so supported
+    document extensions have a single source of truth.
     """
 
     settings: Settings
     embedder: SentenceTransformerEmbedder
     vector_store: QdrantVectorStore
     vector_store_service: VectorStoreService
+    ingestion_pipeline: IngestionChunkingEmbeddingPipeline
+    document_indexing_service: DocumentIndexingService
     context_assembly_service: ContextAssemblyService
     prompt_construction_service: PromptConstructionService
     generation_provider: OllamaGenerationProvider
     rag_orchestration_service: RAGOrchestrationService
     dependency_diagnostics: DependencyDiagnostics
+
+    # Production composition always supplies the registry. The default
+    # preserves compatibility with integrations and tests that directly
+    # construct a container instead of using build_container().
+    document_loader_registry: DocumentLoaderRegistry | None = None
 
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -166,9 +212,11 @@ def build_container(
         4. Load the configured tokenizer and revision.
         5. Construct the generation provider.
         6. Initialize the persistent Qdrant vector store.
-        7. Compose the internal dependency diagnostics coordinator.
-        8. Construct application services.
-        9. Transfer resource ownership to the returned container.
+        7. Compose dependency diagnostics.
+        8. Compose retrieval and ingestion application services.
+        9. Compose document indexing.
+       10. Compose context and generation orchestration services.
+       11. Transfer resource ownership to the returned container.
 
     Dependency diagnostics:
         The coordinator is composed during startup but does not execute
@@ -196,9 +244,6 @@ def build_container(
     # 1. Embedding infrastructure
     # ------------------------------------------------------------------
 
-    # SentenceTransformer loads its model during construction.
-    # Local-only resolution is the default deployment policy. The model
-    # must already exist in the configured Hugging Face cache.
     embedder = SentenceTransformerEmbedder(
         model_name=settings.embedding_model,
         device=settings.embedding_device,
@@ -206,8 +251,6 @@ def build_container(
         local_files_only=settings.embedding_local_files_only,
     )
 
-    # Read the dimension from model metadata. Never infer it by
-    # generating an artificial embedding.
     actual_dimension = embedder.embedding_dimension
 
     if actual_dimension != settings.embedding_dimensions:
@@ -222,13 +265,6 @@ def build_container(
     # 2. Token-counting infrastructure
     # ------------------------------------------------------------------
 
-    # The tokenizer follows the explicit local/remote resolution policy
-    # configured in Settings. In local-only mode, initialization must
-    # fail rather than unexpectedly downloading model files.
-    #
-    # An optional revision pins tokenizer resolution. For reproducible
-    # production deployments, configure an immutable Hugging Face
-    # commit SHA rather than a mutable branch or tag.
     token_counter = HuggingFaceTokenCounter(
         model_name=settings.tokenizer_model,
         local_files_only=settings.tokenizer_local_files_only,
@@ -253,9 +289,6 @@ def build_container(
     # 4. Persistent vector storage and dependency diagnostics
     # ------------------------------------------------------------------
 
-    # Qdrant initialization creates or opens persistent storage and
-    # validates the existing collection. It is intentionally delayed
-    # until the embedding dimension has already been verified.
     vector_store: QdrantVectorStore | None = None
 
     try:
@@ -266,43 +299,81 @@ def build_container(
             collection_name=settings.qdrant_collection_name,
         )
 
-        # Compose the diagnostic coordinator only after both adapters
-        # exist. This validates their diagnostic capabilities without
-        # performing network, model, or database health checks.
-        #
-        # The coordinator does not take ownership of either adapter.
         dependency_diagnostics = DependencyDiagnostics(
             generation_provider=generation_provider,
             vector_store=vector_store,
         )
 
         # --------------------------------------------------------------
-        # 5. Application services
+        # 5. Retrieval application service
         # --------------------------------------------------------------
 
-        # The vector retrieval service needs the same embedding adapter
-        # used by RAG orchestration so it can embed incoming search queries.
         vector_store_service = VectorStoreService(
             vector_store=vector_store,
             embedder=embedder,
             model_name=settings.embedding_model,
         )
 
-        # Context policy is a separate orchestration dependency.
+        # --------------------------------------------------------------
+        # 6. Document ingestion application pipeline
+        # --------------------------------------------------------------
+
+        # Construct the registry once. Both the ingestion pipeline and
+        # the API upload dependency use this exact instance.
+        loader_registry = build_default_loader_registry()
+
+        batch_ingestor = BatchIngestor(
+            registry=loader_registry,
+        )
+
+        character_chunker = CharacterChunker(
+            chunk_size=settings.chunk_size,
+            chunk_overlap=settings.chunk_overlap,
+        )
+
+        batch_chunker = BatchChunker(
+            chunker=character_chunker,
+        )
+
+        processing_pipeline = IngestionChunkingPipeline(
+            ingestor=batch_ingestor,
+            chunker=batch_chunker,
+        )
+
+        batch_embedding_service = BatchEmbeddingService(
+            embedder=embedder,
+            model_name=settings.embedding_model,
+        )
+
+        ingestion_pipeline = IngestionChunkingEmbeddingPipeline(
+            processing_pipeline=processing_pipeline,
+            embedding_service=batch_embedding_service,
+        )
+
+        # --------------------------------------------------------------
+        # 7. Document indexing application service
+        # --------------------------------------------------------------
+
+        document_indexing_service = DocumentIndexingService(
+            pipeline=ingestion_pipeline,
+            vector_store_service=vector_store_service,
+            remove_file=_remove_stored_document,
+        )
+
+        # --------------------------------------------------------------
+        # 8. Context and generation application services
+        # --------------------------------------------------------------
+
         context_assembly_policy = ContextAssemblyPolicy(
             max_tokens=settings.context_max_tokens,
         )
 
-        # ContextAssemblyService owns token-counting and context assembly.
-        # It does not own or receive the orchestration policy.
         context_assembly_service = ContextAssemblyService(
             token_counter=token_counter,
         )
 
         prompt_construction_service = PromptConstructionService()
 
-        # The orchestration service receives the context policy separately
-        # from the context assembly service.
         rag_orchestration_service = RAGOrchestrationService(
             retrieval_service=vector_store_service,
             context_assembly_service=context_assembly_service,
@@ -314,7 +385,7 @@ def build_container(
         )
 
         # --------------------------------------------------------------
-        # 6. Ownership transfer
+        # 9. Ownership transfer
         # --------------------------------------------------------------
 
         return PlugRAGContainer(
@@ -322,11 +393,14 @@ def build_container(
             embedder=embedder,
             vector_store=vector_store,
             vector_store_service=vector_store_service,
+            ingestion_pipeline=ingestion_pipeline,
+            document_indexing_service=document_indexing_service,
             context_assembly_service=context_assembly_service,
             prompt_construction_service=prompt_construction_service,
             generation_provider=generation_provider,
             rag_orchestration_service=rag_orchestration_service,
             dependency_diagnostics=dependency_diagnostics,
+            document_loader_registry=loader_registry,
         )
 
     except Exception:

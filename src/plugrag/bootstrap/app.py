@@ -18,9 +18,13 @@ resources and does not shut down the telemetry manager.
 Logging configuration is established at application creation using
 validated application settings.
 
-Request bodies are bounded at the ASGI boundary before reaching FastAPI.
-Request correlation remains outermost so rejected requests receive the
-same correlation response header as accepted requests.
+Ordinary API request bodies and document-upload request bodies are
+bounded at the ASGI boundary before reaching FastAPI. Upload requests
+use a separate limit so larger multipart requests do not weaken the
+ordinary API request-body limit.
+
+Request correlation remains outermost so rejected requests receive
+the same correlation response header as accepted requests.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from fastapi import FastAPI
 from plugrag.api.middleware import (
     RequestBodyLimitMiddleware,
     RequestCorrelationMiddleware,
+    UploadRequestBodyLimitMiddleware,
 )
 from plugrag.api.router import router as api_router
 from plugrag.config.settings import Settings
@@ -182,9 +187,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     OpenTelemetry manager is initialized during startup. Otherwise,
     the application injects a dependency-free NoOpTelemetry instance.
 
-    Request bodies are limited by RequestBodyLimitMiddleware.
+    Ordinary API requests are bounded by RequestBodyLimitMiddleware.
+    Document-upload requests are bounded separately by
+    UploadRequestBodyLimitMiddleware using the configured upload limit.
+
     RequestCorrelationMiddleware remains outermost in the middleware
-    stack so every HTTP response carries its effective request ID.
+    stack so every HTTP response carries its effective request ID,
+    including requests rejected by either body-size guard.
     """
 
     resolved_settings = settings if settings is not None else Settings.from_env()
@@ -308,9 +317,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(api_router)
 
     # Starlette places the most recently added middleware outermost.
-    # Register the body limiter first so correlation wraps it and adds
-    # X-Request-ID even when the body limiter returns HTTP 413 directly.
+    #
+    # Registration order, from inner to outer:
+    # 1. Ordinary request-body limit.
+    # 2. Upload-specific request-body limit.
+    # 3. Request correlation.
+    #
+    # The ordinary limiter bypasses the dedicated upload route. The
+    # upload limiter applies its configured total-body limit to that route.
+    # Correlation wraps both guards so rejected requests still receive
+    # their effective X-Request-ID response header.
     app.add_middleware(RequestBodyLimitMiddleware)
+    app.add_middleware(
+        UploadRequestBodyLimitMiddleware,
+        max_upload_request_bytes=(
+            resolved_settings.max_upload_request_bytes
+        ),
+    )
     app.add_middleware(RequestCorrelationMiddleware)
 
     return app

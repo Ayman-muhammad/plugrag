@@ -35,21 +35,32 @@ def make_embedded_chunk(
     vector: tuple[float, ...] = (1.0, 0.0, 0.0),
     model_name: str = MODEL_NAME,
     content: str = "Sample content.",
+    document_id: str | None = None,
+    source_path: str | None = None,
 ) -> EmbeddedChunk:
     """Create a valid embedded chunk with complete provenance."""
 
+    metadata = {
+        "category": "test",
+        "attributes": {"verified": True},
+    }
+
+    if source_path is not None:
+        metadata["ingestion"] = {"source_path": source_path}
+
     chunk = Chunk(
         chunk_id=chunk_id,
-        document_id=f"document-{chunk_id}",
+        document_id=(
+            document_id
+            if document_id is not None
+            else f"document-{chunk_id}"
+        ),
         source="sample.txt",
         content=content,
         chunk_index=0,
         start_char=0,
         end_char=len(content),
-        metadata={
-            "category": "test",
-            "attributes": {"verified": True},
-        },
+        metadata=metadata,
     )
 
     return EmbeddedChunk(
@@ -308,6 +319,151 @@ def test_delete_removes_existing_chunk(store) -> None:
 
 def test_delete_returns_false_for_unknown_chunk(store) -> None:
     assert store.delete("unknown") is False
+
+
+def test_delete_by_document_id_removes_all_document_chunks(store) -> None:
+    store.upsert_many(
+        (
+            make_embedded_chunk(
+                "document-a-chunk-1",
+                document_id="document-a",
+            ),
+            make_embedded_chunk(
+                "document-a-chunk-2",
+                vector=(0.0, 1.0, 0.0),
+                document_id="document-a",
+            ),
+            make_embedded_chunk(
+                "document-b-chunk-1",
+                vector=(0.0, 0.0, 1.0),
+                document_id="document-b",
+            ),
+        )
+    )
+
+    store.delete_by_document_id("document-a")
+
+    assert store.count == 1
+    assert store.get("document-a-chunk-1") is None
+    assert store.get("document-a-chunk-2") is None
+    assert store.get("document-b-chunk-1") is not None
+
+
+def test_delete_by_document_id_is_no_op_for_unknown_document(store) -> None:
+    store.upsert(make_embedded_chunk("chunk-1"))
+
+    store.delete_by_document_id("unknown-document")
+
+    assert store.count == 1
+    assert store.get("chunk-1") is not None
+
+
+@pytest.mark.parametrize(
+    ("document_id", "exception"),
+    [
+        (None, TypeError),
+        ("", ValueError),
+        ("   ", ValueError),
+    ],
+)
+def test_delete_by_document_id_rejects_invalid_identifier(
+    store,
+    document_id,
+    exception,
+) -> None:
+    with pytest.raises(exception):
+        store.delete_by_document_id(document_id)
+
+
+def test_delete_by_source_path_removes_all_source_chunks(store) -> None:
+    store.upsert_many(
+        (
+            make_embedded_chunk(
+                "source-a-chunk-1",
+                source_path="/documents/source-a.pdf",
+            ),
+            make_embedded_chunk(
+                "source-a-chunk-2",
+                vector=(0.0, 1.0, 0.0),
+                source_path="/documents/source-a.pdf",
+            ),
+            make_embedded_chunk(
+                "source-b-chunk-1",
+                vector=(0.0, 0.0, 1.0),
+                source_path="/documents/source-b.pdf",
+            ),
+        )
+    )
+
+    store.delete_by_source_path("/documents/source-a.pdf")
+
+    assert store.count == 1
+    assert store.get("source-a-chunk-1") is None
+    assert store.get("source-a-chunk-2") is None
+    assert store.get("source-b-chunk-1") is not None
+
+
+def test_delete_by_source_path_removes_chunks_across_documents(store) -> None:
+    store.upsert_many(
+        (
+            make_embedded_chunk(
+                "pdf-page-1-chunk",
+                document_id="pdf-page-1",
+                source_path="/documents/report.pdf",
+            ),
+            make_embedded_chunk(
+                "pdf-page-2-chunk",
+                vector=(0.0, 1.0, 0.0),
+                document_id="pdf-page-2",
+                source_path="/documents/report.pdf",
+            ),
+            make_embedded_chunk(
+                "other-document-chunk",
+                vector=(0.0, 0.0, 1.0),
+                document_id="other-document",
+                source_path="/documents/other.pdf",
+            ),
+        )
+    )
+
+    store.delete_by_source_path("/documents/report.pdf")
+
+    assert store.count == 1
+    assert store.get("pdf-page-1-chunk") is None
+    assert store.get("pdf-page-2-chunk") is None
+    assert store.get("other-document-chunk") is not None
+
+
+def test_delete_by_source_path_is_no_op_for_unknown_source(store) -> None:
+    store.upsert(
+        make_embedded_chunk(
+            "chunk-1",
+            source_path="/documents/existing.pdf",
+        )
+    )
+
+    store.delete_by_source_path("/documents/unknown.pdf")
+
+    assert store.count == 1
+    assert store.get("chunk-1") is not None
+
+
+@pytest.mark.parametrize(
+    ("source_path", "exception"),
+    [
+        (None, TypeError),
+        (123, TypeError),
+        ("", ValueError),
+        ("   ", ValueError),
+    ],
+)
+def test_delete_by_source_path_rejects_invalid_path(
+    store,
+    source_path,
+    exception,
+) -> None:
+    with pytest.raises(exception):
+        store.delete_by_source_path(source_path)
 
 
 def test_clear_removes_all_points_but_keeps_collection(store) -> None:

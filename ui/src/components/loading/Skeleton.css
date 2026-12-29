@@ -1,0 +1,52 @@
+.skeleton {
+    position: relative;
+    display: block;
+    flex-shrink: 0;
+    overflow: hidden;
+    background-color: #ece9e2;
+    isolation: isolate;
+  }
+
+  .skeleton::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+    background: linear-gradient(
+      100deg,
+      transparent 20%,
+      rgb(255 255 255 / 48%) 45%,
+      rgb(255 255 255 / 62%) 50%,
+      transparent 75%
+    );
+    transform: translateX(-100%);
+    animation: skeleton-shimmer 1.8s ease-in-out infinite;
+  }
+
+  .skeleton--text {
+    max-width: 100%;
+  }
+
+  .skeleton--circular {
+    aspect-ratio: 1;
+  }
+
+  .skeleton--rectangular {
+    max-width: 100%;
+  }
+
+  .skeleton--stacked + .skeleton--stacked {
+    margin-top: 0.625rem;
+  }
+
+  @keyframes skeleton-shimmer {
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton::after {
+      animation: none;
+      opacity: 0;
+    }
+  }

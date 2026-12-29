@@ -45,3 +45,9 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Node.js / frontend
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo

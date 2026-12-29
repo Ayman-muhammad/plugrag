@@ -1,9 +1,10 @@
 """
 Unit tests for PlugRAG's production dependency composition root.
 
-These tests verify dependency wiring, telemetry injection, configuration
-compatibility, dependency-diagnostics composition, startup rollback, and
-resource lifecycle without loading real models, contacting external
+These tests verify dependency wiring, ingestion pipeline composition,
+document-indexing composition, telemetry injection, configuration
+compatibility, dependency-diagnostics composition, startup rollback,
+and resource lifecycle without loading real models, contacting external
 providers, or creating persistent storage.
 
 The tests also enforce the ownership boundary: the composition root passes
@@ -12,6 +13,7 @@ telemetry to the application service but does not own its lifecycle.
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock, call
 
 import pytest
@@ -59,6 +61,9 @@ def patch_composition_dependencies(
     vector_store.health_check.return_value = None
 
     vector_store_service = MagicMock(name="vector_store_service")
+    document_indexing_service = MagicMock(
+        name="document_indexing_service"
+    )
     context_assembly_service = MagicMock(name="context_assembly_service")
     context_policy = MagicMock(name="context_policy")
     prompt_construction_service = MagicMock(
@@ -67,6 +72,14 @@ def patch_composition_dependencies(
     rag_orchestration_service = MagicMock(
         name="rag_orchestration_service"
     )
+
+    loader_registry = MagicMock(name="loader_registry")
+    batch_ingestor = MagicMock(name="batch_ingestor")
+    character_chunker = MagicMock(name="character_chunker")
+    batch_chunker = MagicMock(name="batch_chunker")
+    processing_pipeline = MagicMock(name="processing_pipeline")
+    batch_embedding_service = MagicMock(name="batch_embedding_service")
+    ingestion_pipeline = MagicMock(name="ingestion_pipeline")
 
     constructors = {
         "SentenceTransformerEmbedder": MagicMock(
@@ -82,6 +95,24 @@ def patch_composition_dependencies(
         "QdrantVectorStore": MagicMock(return_value=vector_store),
         "VectorStoreService": MagicMock(
             return_value=vector_store_service
+        ),
+        "DocumentIndexingService": MagicMock(
+            return_value=document_indexing_service
+        ),
+        "build_default_loader_registry": MagicMock(
+            return_value=loader_registry
+        ),
+        "BatchIngestor": MagicMock(return_value=batch_ingestor),
+        "CharacterChunker": MagicMock(return_value=character_chunker),
+        "BatchChunker": MagicMock(return_value=batch_chunker),
+        "IngestionChunkingPipeline": MagicMock(
+            return_value=processing_pipeline
+        ),
+        "BatchEmbeddingService": MagicMock(
+            return_value=batch_embedding_service
+        ),
+        "IngestionChunkingEmbeddingPipeline": MagicMock(
+            return_value=ingestion_pipeline
         ),
         "ContextAssemblyService": MagicMock(
             return_value=context_assembly_service
@@ -112,6 +143,14 @@ def patch_composition_dependencies(
         "generation_provider": generation_provider,
         "vector_store": vector_store,
         "vector_store_service": vector_store_service,
+        "document_indexing_service": document_indexing_service,
+        "loader_registry": loader_registry,
+        "batch_ingestor": batch_ingestor,
+        "character_chunker": character_chunker,
+        "batch_chunker": batch_chunker,
+        "processing_pipeline": processing_pipeline,
+        "batch_embedding_service": batch_embedding_service,
+        "ingestion_pipeline": ingestion_pipeline,
         "context_assembly_service": context_assembly_service,
         "context_policy": context_policy,
         "prompt_construction_service": prompt_construction_service,
@@ -144,6 +183,11 @@ def test_build_container_wires_production_dependencies(
     assert (
         container.vector_store_service
         is dependencies["vector_store_service"]
+    )
+    assert container.ingestion_pipeline is dependencies["ingestion_pipeline"]
+    assert (
+        container.document_indexing_service
+        is dependencies["document_indexing_service"]
     )
     assert (
         container.context_assembly_service
@@ -203,6 +247,51 @@ def test_build_container_wires_production_dependencies(
         model_name=settings.embedding_model,
     )
 
+    dependencies["build_default_loader_registry"].assert_called_once_with()
+
+    dependencies["BatchIngestor"].assert_called_once_with(
+        registry=dependencies["loader_registry"],
+    )
+
+    dependencies["CharacterChunker"].assert_called_once_with(
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+
+    dependencies["BatchChunker"].assert_called_once_with(
+        chunker=dependencies["character_chunker"],
+    )
+
+    dependencies["IngestionChunkingPipeline"].assert_called_once_with(
+        ingestor=dependencies["batch_ingestor"],
+        chunker=dependencies["batch_chunker"],
+    )
+
+    dependencies["BatchEmbeddingService"].assert_called_once_with(
+        embedder=dependencies["embedder"],
+        model_name=settings.embedding_model,
+    )
+
+    dependencies[
+        "IngestionChunkingEmbeddingPipeline"
+    ].assert_called_once_with(
+        processing_pipeline=dependencies["processing_pipeline"],
+        embedding_service=dependencies["batch_embedding_service"],
+    )
+
+    dependencies["DocumentIndexingService"].assert_called_once()
+
+    indexing_call = dependencies[
+        "DocumentIndexingService"
+    ].call_args.kwargs
+
+    assert indexing_call["pipeline"] is dependencies["ingestion_pipeline"]
+    assert (
+        indexing_call["vector_store_service"]
+        is dependencies["vector_store_service"]
+    )
+    assert callable(indexing_call["remove_file"])
+
     dependencies["ContextAssemblyPolicy"].assert_called_once_with(
         max_tokens=settings.context_max_tokens,
     )
@@ -226,6 +315,45 @@ def test_build_container_wires_production_dependencies(
         generation_provider=dependencies["generation_provider"],
         telemetry=None,
     )
+
+
+def test_document_indexing_service_receives_existing_pipeline_and_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Document indexing must reuse the composed ingestion and store services."""
+
+    dependencies = patch_composition_dependencies(monkeypatch)
+
+    build_container(Settings())
+
+    dependencies["DocumentIndexingService"].assert_called_once()
+
+    kwargs = dependencies["DocumentIndexingService"].call_args.kwargs
+
+    assert kwargs["pipeline"] is dependencies["ingestion_pipeline"]
+    assert (
+        kwargs["vector_store_service"]
+        is dependencies["vector_store_service"]
+    )
+    assert callable(kwargs["remove_file"])
+
+
+def test_remove_stored_document_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    """The container's file-removal callback tolerates absent files."""
+
+    stored_path = tmp_path / "stored-document.txt"
+    stored_path.write_text("test document", encoding="utf-8")
+
+    container_module._remove_stored_document(stored_path)
+
+    assert not stored_path.exists()
+
+    container_module._remove_stored_document(stored_path)
+
+    assert not stored_path.exists()
+
 
 def test_build_container_injects_supplied_telemetry(
     monkeypatch: pytest.MonkeyPatch,
@@ -259,6 +387,7 @@ def test_build_container_injects_supplied_telemetry(
         generation_provider=dependencies["generation_provider"],
         telemetry=telemetry,
     )
+
 
 def test_container_does_not_own_telemetry_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
@@ -380,6 +509,42 @@ def test_application_service_failure_closes_initialized_vector_store(
     dependencies["vector_store"].close.assert_called_once_with()
 
 
+def test_ingestion_composition_failure_closes_initialized_vector_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed ingestion composition must release the initialized store."""
+
+    dependencies = patch_composition_dependencies(monkeypatch)
+    original_error = RuntimeError("Ingestion pipeline initialization failed")
+
+    dependencies["IngestionChunkingEmbeddingPipeline"].side_effect = (
+        original_error
+    )
+
+    with pytest.raises(RuntimeError) as captured:
+        build_container(Settings())
+
+    assert captured.value is original_error
+    dependencies["vector_store"].close.assert_called_once_with()
+
+
+def test_document_indexing_composition_failure_closes_initialized_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed indexing-service composition must roll back Qdrant."""
+
+    dependencies = patch_composition_dependencies(monkeypatch)
+    original_error = RuntimeError("Document indexing composition failed")
+
+    dependencies["DocumentIndexingService"].side_effect = original_error
+
+    with pytest.raises(RuntimeError) as captured:
+        build_container(Settings())
+
+    assert captured.value is original_error
+    dependencies["vector_store"].close.assert_called_once_with()
+
+
 def test_cleanup_failure_does_not_mask_original_startup_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -444,6 +609,8 @@ def test_container_close_is_idempotent() -> None:
         embedder=object(),  # type: ignore[arg-type]
         vector_store=vector_store,
         vector_store_service=object(),  # type: ignore[arg-type]
+        ingestion_pipeline=object(),  # type: ignore[arg-type]
+        document_indexing_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
         generation_provider=generation_provider,
@@ -483,6 +650,8 @@ def test_container_can_retry_close_after_cleanup_failure() -> None:
         embedder=object(),  # type: ignore[arg-type]
         vector_store=vector_store,
         vector_store_service=object(),  # type: ignore[arg-type]
+        ingestion_pipeline=object(),  # type: ignore[arg-type]
+        document_indexing_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
         generation_provider=generation_provider,
@@ -526,6 +695,8 @@ def test_container_does_not_close_resources_after_successful_shutdown() -> None:
         embedder=object(),  # type: ignore[arg-type]
         vector_store=vector_store,
         vector_store_service=object(),  # type: ignore[arg-type]
+        ingestion_pipeline=object(),  # type: ignore[arg-type]
+        document_indexing_service=object(),  # type: ignore[arg-type]
         context_assembly_service=object(),  # type: ignore[arg-type]
         prompt_construction_service=object(),  # type: ignore[arg-type]
         generation_provider=generation_provider,
